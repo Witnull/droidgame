@@ -1022,6 +1022,10 @@ fn details() -> &'static str { tr!("The details are in the storage folder, in th
 /// Has an app ended in the library with which Google Play protects apps against changes? It checks them from a second process, which there is none here
 /// (docs/architecture.md, `fork`). We do not get around it, but whoever reads an address of memory takes it for a mistake of ours.
 fn guarded(why: &str) -> bool { why.contains("native code stopped: ") && why.contains(", pc libpairipcore.so+") }
+const MAX_STARTUP_RESTARTS: u32 = 3;
+fn next_startup_restart(prev: u32, same_target: bool, drew: bool) -> Option<u32> {
+    if drew || !same_target { Some(0) } else if prev < MAX_STARTUP_RESTARTS { Some(prev + 1) } else { None }
+}
 /// An app has crashed (which, why; without a reason it did not answer any more and opens again): its process ends in a moment, so the next one, which is the home screen, tells the user.
 fn fell(m: &mut Machine, what: Option<(&str, &str)>) {
     if let Some((app, why)) = what {
@@ -1089,7 +1093,24 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         let app = [&["--open".to_string(), guest.clone()], &old[..], &same()].concat();
         w::remember((!guest.is_empty()).then_some(&app[..]), &[&old[..], &same()].concat());
     }
-    let go = |to: &str, m: &mut Machine, adb: &mut Option<adb::Adb>| -> ! {
+    let restarts: u32 = std::env::var("TINYDROID_RESTARTS").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let mut had_drawn = false;
+    let end = |m: &mut Machine| -> ! {
+        if let Some(ref sname) = o.session { session::clear_run_in(&session_home, sname, std::process::id()); }
+        leave(m);
+        w::quit()
+    };
+    let go = |to: &str, m: &mut Machine, adb: &mut Option<adb::Adb>, had_drawn: bool| -> ! {
+        let same_target = !to.is_empty() && to == guest;
+        match next_startup_restart(restarts, same_target, had_drawn) {
+            Some(0) => std::env::remove_var("TINYDROID_RESTARTS"),
+            Some(n) => std::env::set_var("TINYDROID_RESTARTS", n.to_string()),
+            None => {
+                eprintln!("stopping after {MAX_STARTUP_RESTARTS} startup restarts without drawing: {guest}");
+                std::env::remove_var("TINYDROID_RESTARTS");
+                end(m);
+            }
+        }
         let from = w::ms();
         tinydroid_core::hands::halt();
         let mut v = vec!["--open".to_string(), to.into(), "--age".into(), t0.elapsed().as_secs_f64().to_string()];
@@ -1100,11 +1121,6 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         std::env::set_var("TINYDROID_LEFT", format!("{from} {}", w::ms()));
         w::next(&v)
     };
-    let end = |m: &mut Machine| -> ! {
-        if let Some(ref sname) = o.session { session::clear_run_in(&session_home, sname, std::process::id()); }
-        leave(m);
-        w::quit()
-    };
     let break_it = o.cfg.props.iter().find(|p| p.0 == "debug.crash").and_then(|p| p.1.split_once(',')).and_then(|(k, s)| Some((k.to_string(), s.parse::<f64>().ok()?)));
     w::run(&mut || {
         if let Some((k, s)) = &break_it { if o.died.is_none() && o.rose.is_none() && w::shown() && t0.elapsed().as_secs_f64() - o.age > *s { if k == "hang" { m.hush(); } else { os::check::break_it(k); } } }
@@ -1114,9 +1130,9 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         for e in m.events() {
             match e {
                 Event::Home if close.is_some() => end(&mut m),
-                Event::Home => go("", &mut m, &mut adb),
-                Event::Open(x) => go(&x, &mut m, &mut adb),
-                Event::Drawn(_) => { w::drawn(); fell(&mut m, None); if let Some(c) = died.take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("{c} {}", details()), 8000); } }
+                Event::Home => go("", &mut m, &mut adb, had_drawn),
+                Event::Open(x) => go(&x, &mut m, &mut adb, had_drawn),
+                Event::Drawn(_) => { had_drawn = true; std::env::remove_var("TINYDROID_RESTARTS"); w::drawn(); fell(&mut m, None); if let Some(c) = died.take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("{c} {}", details()), 8000); } }
                 Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); }
                 Event::Other(s) if s.starts_with("mute ") => os::MUTE.store(s.ends_with('1') as u32, std::sync::atomic::Ordering::Relaxed),
                 Event::Other(s) if s == "pick" => w::pick(None),
@@ -1133,13 +1149,13 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         }
         for a in w::asks() {
             match a {
-                Ask::Install(p) => go(&p, &mut m, &mut adb),
+                Ask::Install(p) => go(&p, &mut m, &mut adb, had_drawn),
                 Ask::Link(u) => link::arrived(&mut m, &o.data, &u),
                 Ask::Home => {
                     if guest.is_empty() {
                         m.key(0, 3, 0); m.key(1, 3, 0);
                     } else if home_req.is_some_and(|t| t.elapsed().as_millis() >= 250) {
-                        go("", &mut m, &mut adb);
+                        go("", &mut m, &mut adb, had_drawn);
                     } else if home_req.is_none() {
                         home_req = Some(std::time::Instant::now());
                         m.key(0, 3, 0); m.key(1, 3, 0);
@@ -1340,7 +1356,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                         }
                     }
                 }
-                Ask::Net => { let on = !o.cfg.net; let _ = std::fs::write(format!("{}\\network", std::env::var("TINYDROID_DATA").unwrap_or_default()), if on { "1" } else { "0" }); go(&guest, &mut m, &mut adb) }
+                Ask::Net => { let on = !o.cfg.net; let _ = std::fs::write(format!("{}\\network", std::env::var("TINYDROID_DATA").unwrap_or_default()), if on { "1" } else { "0" }); go(&guest, &mut m, &mut adb, true) }
                 // an app in front gets the time to save, as if somebody had pressed Home
                 Ask::Close => {
                     if guest.is_empty() || close.is_some() { end(&mut m); }
@@ -1353,10 +1369,10 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         if upd_exit.load(std::sync::atomic::Ordering::Relaxed) { end(&mut m); }
         if let Some(t) = shot_msg.lock().unwrap().take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 3500); }
         if let Some(t) = upd_msg.lock().unwrap().take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 4500); }
-        if os::MUTE.load(std::sync::atomic::Ordering::Relaxed) == 2 { fell(&mut m, Some((&guest, ""))); go(&guest, &mut m, &mut adb); }
+        if os::MUTE.load(std::sync::atomic::Ordering::Relaxed) == 2 { fell(&mut m, Some((&guest, ""))); go(&guest, &mut m, &mut adb, had_drawn); }
         if close.is_some_and(|c| { let t = c.elapsed().as_millis(); t > 1500 || t > 200 && d > 80_000_000 }) { end(&mut m); }
-        if home_req.is_some_and(|c| c.elapsed().as_millis() > 1500) { go("", &mut m, &mut adb); }
-        if m.vm.exit_code.is_some() { if close.is_some() { end(&mut m); } go("", &mut m, &mut adb); }
+        if home_req.is_some_and(|c| c.elapsed().as_millis() > 1500) { go("", &mut m, &mut adb, had_drawn); }
+        if m.vm.exit_code.is_some() { if close.is_some() { end(&mut m); } go("", &mut m, &mut adb, had_drawn); }
         w::pump(&mut m);
         { let mut s = sound.borrow_mut(); if !s.pcm.is_empty() { os::sound::play(&s.pcm); s.pcm.clear(); } }
         let now = std::time::Instant::now();
@@ -1628,6 +1644,40 @@ mod roadmap_tests {
             assert_eq!(dw, u64::MAX, "swipe did not finish at exact deadline for t0={t0}");
             assert_eq!(wevs.len(), 2);
             assert_eq!((wevs[0].0, wevs[1].0), (2, 1));
+        }
+    }
+
+    #[test]
+    fn startup_restart_cap_property() {
+        assert_eq!(next_startup_restart(0, true, false), Some(1));
+        assert_eq!(next_startup_restart(1, true, false), Some(2));
+        assert_eq!(next_startup_restart(2, true, false), Some(3));
+        assert_eq!(next_startup_restart(3, true, false), None);
+        assert_eq!(next_startup_restart(10, true, false), None);
+        assert_eq!(next_startup_restart(3, true, true), Some(0));
+        assert_eq!(next_startup_restart(3, false, false), Some(0));
+        assert_eq!(next_startup_restart(2, false, true), Some(0));
+
+        // 200-step randomized sequence: consecutive non-drawing restarts never exceed MAX_STARTUP_RESTARTS
+        let mut seed: u64 = 0x517c_c1b7_2722_0a95;
+        let mut count = 0u32;
+        for _ in 0..200 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let same_target = (seed & 1) == 0;
+            let drew = (seed & 6) == 0;
+            match next_startup_restart(count, same_target, drew) {
+                Some(n) => {
+                    assert!(n <= MAX_STARTUP_RESTARTS);
+                    if drew || !same_target { assert_eq!(n, 0); } else { assert_eq!(n, count + 1); }
+                    count = n;
+                }
+                None => {
+                    assert!(same_target && !drew && count >= MAX_STARTUP_RESTARTS);
+                    count = 0;
+                }
+            }
         }
     }
 }

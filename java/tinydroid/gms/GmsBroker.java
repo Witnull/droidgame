@@ -57,7 +57,7 @@ public final class GmsBroker extends Binder {
     }
 
     public static boolean gamesGuestEnabled() {
-        return !"0".equals(SystemProperties.get("tinydroid.gms.games_guest"));
+        return tinydroid.Prefs.gamesGuest();
     }
 
     @Override

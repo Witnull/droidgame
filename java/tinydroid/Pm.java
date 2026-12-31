@@ -196,13 +196,15 @@ public abstract class Pm extends IPackageManager.Stub {
     public int checkPermission(String perm, String pkg, int user) { return perm(perm, pkg); }
     public int checkUidPermission(String perm, int uid) { return uid == 1000 ? 0 : app == null ? -1 : perm(perm, app.packageName); }
 
+    private boolean virtualGms(String n) { return Gms.ownsPkg(n) && (app == null || !app.packageName.equals(n)); }
+
     public ApplicationInfo getApplicationInfo(String n, int flags, int user) {
-        if (Gms.ownsPkg(n)) return Gms.appInfo(n, flags);
+        if (virtualGms(n)) return Gms.appInfo(n, flags);
         PackageParser.Package p = pkg(n);
         return p == null ? null : PackageParser.generateApplicationInfo(p, flags | 0x2000 /* disabled until used */, st, 0);
     }
     public PackageInfo getPackageInfo(String n, int flags, int user) {
-        if (Gms.ownsPkg(n)) return Gms.packageInfo(n, flags);
+        if (virtualGms(n)) return Gms.packageInfo(n, flags);
         PackageParser.Package p = pkg(n);
         if (p == null) return null;
         ArraySet<String> g = new ArraySet<>();
@@ -213,7 +215,7 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     public PackageInfo getPackageInfoVersioned(VersionedPackage v, int flags, int user) { return getPackageInfo(v.getPackageName(), flags, user); }
     /** The groups of Linux that come with permissions: the one that may open sockets (AID_INET) */
-    public int[] getPackageGids(String n, int flags, int user) { if (Gms.ownsPkg(n)) return new int[] { 3003 }; return pkg(n) == null ? null : perm(android.Manifest.permission.INTERNET, n) == 0 ? new int[] { 3003 } : new int[0]; }
+    public int[] getPackageGids(String n, int flags, int user) { if (virtualGms(n)) return new int[] { 3003 }; return pkg(n) == null ? null : perm(android.Manifest.permission.INTERNET, n) == 0 ? new int[] { 3003 } : new int[0]; }
     /** Who has at least one of these. Unless the caller wants to know all that they have asked for, he hears which. */
     public ParceledListSlice getPackagesHoldingPermissions(String[] some, int flags, int user) {
         ArrayList<PackageInfo> l = new ArrayList<>();
@@ -237,7 +239,7 @@ public abstract class Pm extends IPackageManager.Stub {
         if (app != null) for (PackageParser.Instrumentation i : app.instrumentation) if (target == null || target.equals(i.info.targetPackage)) l.add(PackageParser.generateInstrumentationInfo(i, flags));
         return new ParceledListSlice<>(l);
     }
-    public int getPackageUid(String n, int flags, int user) { if (Gms.ownsPkg(n)) return Gms.uid(n); return pkg(n) == null ? -1 : "android".equals(n) ? 1000 : UID; }
+    public int getPackageUid(String n, int flags, int user) { if (virtualGms(n)) return Gms.uid(n); return pkg(n) == null ? -1 : "android".equals(n) ? 1000 : UID; }
     public String[] getPackagesForUid(int uid) { String[] g = Gms.pkgForUid(uid); if (g != null) return g; return uid == UID && app != null ? new String[] { app.packageName } : uid == 1000 ? new String[] { "android" } : null; }
     // whoever gives a list gets as many answers
     public String[] getNamesForUids(int[] u) { String[] r = new String[u.length]; for (int i = 0; i < r.length; i++) r[i] = getNameForUid(u[i]); return r; }
@@ -273,14 +275,14 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     /** Code is interpreted from the file that it is in, there is nothing to prepare. */
     public void registerDexModule(String pkg, String path, boolean shared, android.content.pm.IDexModuleRegisterCallback cb) { if (cb != null) try { cb.onDexModuleRegistered(path, true, "Dex module registered successfully"); } catch (android.os.RemoteException e) { } }
-    public boolean isPackageAvailable(String n, int user) { return Gms.ownsPkg(n) || pkg(n) != null; }
+    public boolean isPackageAvailable(String n, int user) { return virtualGms(n) || pkg(n) != null; }
     public int checkSignatures(String a, String b) { return !there(a) || !there(b) ? PackageManager.SIGNATURE_UNKNOWN_PACKAGE : a.equals(b) ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH; }
     public int checkUidSignatures(int a, int b) { return a == b ? 0 : -3; }
     private static boolean signed(PackageParser.Package p, byte[] cert, int type) { return p != null && (type == PackageManager.CERT_INPUT_RAW_X509 ? p.mSigningDetails.hasCertificate(cert) : type == PackageManager.CERT_INPUT_SHA256 && p.mSigningDetails.hasSha256Certificate(cert)); }
     public boolean hasSigningCertificate(String n, byte[] cert, int type) { return signed(pkg(n), cert, type); }
     public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { String[] n = getPackagesForUid(uid); return n != null && signed(pkg(n[0]), cert, type); }
     /** Does the app that asks know this package? */
-    boolean there(String n) { return "android".equals(n) || Gms.ownsPkg(n) || app != null && app.packageName.equals(n) || n != null && seen(n) != null; }
+    boolean there(String n) { return "android".equals(n) || virtualGms(n) || app != null && app.packageName.equals(n) || n != null && seen(n) != null; }
     public String getInstallerPackageName(String n) {
         Apps.App a = n == null ? null : seen(n);
         if (a == null && !there(n)) throw new IllegalArgumentException("Unknown package: " + n);

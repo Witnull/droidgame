@@ -120,6 +120,12 @@ public final class Prefs {
     public static boolean straight() { return !get("straight", "1").equals("0"); }
     public static void straight(boolean on) { put("straight", on ? null : "0"); }
 
+    // ---- built-in game / Play Services compatibility (zero telemetry) ----
+    public static boolean gms() { String s = android.os.SystemProperties.get("tinydroid.gms", ""); return !(s.isEmpty() ? get("gms", "1") : s).equals("0"); }
+    public static void gms(boolean on) { android.os.SystemProperties.set("tinydroid.gms", ""); put("gms", on ? null : "0"); }
+    public static boolean gamesGuest() { String s = android.os.SystemProperties.get("tinydroid.gms.games_guest", ""); return !(s.isEmpty() ? get("gms-games-guest", "1") : s).equals("0"); }
+    public static void gamesGuest(boolean on) { android.os.SystemProperties.set("tinydroid.gms.games_guest", ""); put("gms-games-guest", on ? null : "0"); }
+
     // ---- where the device is (Place) ----
     /** Languages, the best one first, with commas between them; "": those of the computer */
     public static String languages() { return get("languages", ""); }

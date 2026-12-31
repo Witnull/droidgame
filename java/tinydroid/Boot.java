@@ -37,6 +37,7 @@ public final class Boot {
                 android.util.Log.e("AndroidRuntime", "FATAL EXCEPTION: " + t.getName() + "\n" + all);
             } catch (Throwable x) { }
             try { Am.fell(e.getClass().getName()); } catch (Throwable x) { }
+            try { Atm.get().crashed = true; } catch (Throwable x) { }
             if (Atm.get().returning) try {
                 android.util.Log.w("tinydroid", "it fell while it was brought back, so it opens anew");
                 Atm.get().crashed = true; // nothing is kept of this

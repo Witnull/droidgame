@@ -20,6 +20,15 @@ if command -v javac >/dev/null 2>&1 && [ -n "$D8" ] && [ -n "$AJAR" ]; then
   java -cp "$D8" com.android.tools.r8.D8 --release --min-api 30 --lib "$AJAR" --classpath target/fwstubs.jar --output "$T" $(find "$T/c" -name "*.class")
   python3 tools/arrange.py "$T/classes.dex"
   cp --remove-destination "$T/classes.dex" "$SYS/system/framework/tinydroid.dex"
+  API_JAR="$PWD/target/tinydroid-api.jar"
+  (cd "$T/c" && zip -qr "$API_JAR" . 2>/dev/null || jar cf "$API_JAR" .)
+  BT="$(dirname "$(dirname "$D8")")"
+  if [ -x "$BT/aapt2" ] && [ -f "$BT/lib/apksigner.jar" ]; then
+    echo "Rebuilding home.apk using $BT"
+    mkdir -p "$SYS/system/app"
+    RELEASE=1 BT="$BT" PF="$AJAR" bash tests/apk.sh apps/home "$T/home.apk" "$API_JAR"
+    cp --remove-destination "$T/home.apk" "$SYS/system/app/home.apk"
+  fi
   rm -rf "$T"
 fi
 # the licence of the OpenJDK classes wants their source code beside every package

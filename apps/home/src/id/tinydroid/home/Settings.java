@@ -53,6 +53,9 @@ public class Settings extends Activity {
         t.setPadding(dp(20), 0, dp(20), dp(8));
         l.addView(t);
         row(l, tr("Keys for games"), tr("What the keys of the keyboard touch in a game, for each app."), false, null, () -> startActivity(new android.content.Intent().setClassName("android", "tinydroid.KeyPage")));
+        section(l, tr("Game services"));
+        row(l, tr("Built-in Play Services"), tr("In-process compatibility for games, with ad tracking, location, and analytics turned off. Applies from the next app you open."), false, Prefs::gms, () -> Prefs.gms(!Prefs.gms()));
+        row(l, tr("Play Games offline guest"), tr("Use a local guest profile when a game asks for Play Games sign-in."), false, Prefs::gamesGuest, () -> Prefs.gamesGuest(!Prefs.gamesGuest()));
         section(l, tr("Processor"));
         row(l, tr("Several cores at once"), tr("Apps that have a lot to compute use up to four cores and are done sooner. Turn this off if an app has problems with it. Applies from the next app you open."), false, Prefs::many, () -> Prefs.many(!Prefs.many()));
         section(l, tr("Game graphics (OpenGL)"));

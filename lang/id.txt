@@ -1104,3 +1104,18 @@ Buka game dulu, lalu tekan Ctrl+Shift+F9.
 
 Space
 Spasi
+
+Game services
+Layanan game
+
+Built-in Play Services
+Layanan Play bawaan
+
+In-process compatibility for games, with ad tracking, location, and analytics turned off. Applies from the next app you open.
+Kompatibilitas dalam proses untuk game, tanpa pelacakan iklan, lokasi, dan analitik. Berlaku mulai aplikasi berikutnya yang dibuka.
+
+Play Games offline guest
+Tamu luring Play Games
+
+Use a local guest profile when a game asks for Play Games sign-in.
+Gunakan profil tamu lokal saat game meminta masuk ke Play Games.

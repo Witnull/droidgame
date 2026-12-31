@@ -1104,3 +1104,18 @@ Open a game first, then press Ctrl+Shift+F9.
 
 Space
 空格
+
+Game services
+游戏服务
+
+Built-in Play Services
+内置 Play 服务
+
+In-process compatibility for games, with ad tracking, location, and analytics turned off. Applies from the next app you open.
+用于游戏的进程内兼容层，已关闭广告追踪、定位和统计分析。从下次打开的应用起生效。
+
+Play Games offline guest
+Play 游戏离线访客
+
+Use a local guest profile when a game asks for Play Games sign-in.
+当游戏请求登录 Play 游戏时使用本地访客档案。

@@ -42,7 +42,7 @@ final class Gms {
     private static final HashMap<String, ContentProvider> providers = new HashMap<>();
 
     static boolean on() {
-        return !"0".equals(SystemProperties.get("tinydroid.gms"));
+        return Prefs.gms();
     }
 
     static boolean ownsPkg(String pkg) {
@@ -84,6 +84,8 @@ final class Gms {
         a.minSdkVersion = 23;
         a.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE;
         a.sourceDir = a.publicSourceDir = "/system/framework/framework-res.apk";
+        a.nativeLibraryRootDir = a.nativeLibraryDir = "/data/app-lib/" + pkg;
+        a.seInfo = "default";
         a.dataDir = a.credentialProtectedDataDir = a.deviceProtectedDataDir = "/data/user/0/" + pkg;
         a.primaryCpuAbi = "arm64-v8a";
         a.nonLocalizedLabel = GMS.equals(pkg) ? "Google Play services"

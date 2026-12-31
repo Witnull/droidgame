@@ -393,15 +393,26 @@ fn prove(vm: &mut Vm, vis: &[Vis], full: &IRect, new: &Plan) {
 }
 /// A picture of the graphics card that covers the screen goes into the window without coming here. What lies above it is drawn once,
 /// and the card puts it there every time.
+fn straight_ok(i: usize, r: IRect, full: IRect, a: f32, unclipped: IRect) -> bool {
+    a >= 1. && !r.empty() && (r.sect(&full) == full || (i == 0 && unclipped == r))
+}
 fn straight(vm: &mut Vm, vis: &[Vis], full: &IRect) -> bool {
     let Some(i) = vis.iter().rposition(|v| matches!(&v.s.borrow().c, Content::Buf(b) if b.gl.is_some())) else { return false };
     let v = &vis[i];
-    let b = match &v.s.borrow().c { Content::Buf(b) => b.clone(), _ => return false };
+    let (b, unclipped) = {
+        let s = v.s.borrow();
+        let Content::Buf(b) = &s.c else { return false };
+        (b.clone(), IRect::of(&Rect::new(v.x, v.y, v.x + s.w as f32 * v.sx, v.y + s.h as f32 * v.sy)))
+    };
     // one with holes shows what is below, and that is nothing if it is the lowest
     let Some(f) = b.gl.as_ref().and_then(|f| f.distant(i == 0)) else { return false };
-    if v.r.sect(full) != *full || v.a < 1. { crate::gl::host::mixed(f); return false; }
+    if !straight_ok(i, v.r, *full, v.a, unclipped) { crate::gl::host::mixed(f); return false; }
     if !vm.ext.fw.screen.straight && !crate::gl::host::front(f) { return false; }
-    let a = match &vm.ext.fw.screen.above { Some(a) => a.clone(), None => { let a = Rc::new(above(vm, &vis[i + 1..], full)); vm.ext.fw.screen.above = Some(a.clone()); a } };
+    let place = [v.r.l, v.r.t, v.r.r, v.r.b];
+    let a = match &vm.ext.fw.screen.above {
+        Some(a) if a.place == place => a.clone(),
+        _ => { let mut a = above(vm, &vis[i + 1..], full); a.place = place; let a = Rc::new(a); vm.ext.fw.screen.above = Some(a.clone()); a }
+    };
     let there = crate::gl::host::present(f, &a);
     vm.ext.fw.screen.front = if there { Some(Rc::downgrade(&v.s)) } else { None };
     if let Some(n) = crate::gl::host::note() { vm.log(5, "gl", n); }
@@ -1107,4 +1118,24 @@ pub fn register(n: &mut Nats) {
     }
     n.n("nativeGetMatrix", |vm, a| { let m = cm(cam(vm, a.r(0))); let w = m.0[8]; let mut m = m; if w != 0. { for v in m.0.iter_mut() { *v /= w; } } *mx(a.j(1)) = m; Ok(0) });
     n.n("nativeApplyToCanvas", |vm, a| { let m = cm(cam(vm, a.r(0))); cv(a.j(1)).emit(Op::Concat(Box::new(m))); Ok(0) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{straight_ok, IRect};
+
+    #[test]
+    fn straight_ok_allows_letterboxed_lowest_and_rejects_unsafe_cases() {
+        let full = IRect::new(0, 0, 480, 854);
+        assert!(straight_ok(0, full, full, 1., full));
+        assert!(straight_ok(2, full, full, 1., full));
+        let pillar = IRect::new(1, 0, 479, 854);
+        assert!(straight_ok(0, pillar, full, 1., pillar));
+        let letter = IRect::new(0, 100, 480, 754);
+        assert!(straight_ok(0, letter, full, 1., letter));
+        assert!(!straight_ok(1, pillar, full, 1., pillar));
+        assert!(!straight_ok(0, IRect::new(0, 0, 240, 854), full, 1., IRect::new(-240, 0, 240, 854)));
+        assert!(!straight_ok(0, pillar, full, 0.5, pillar));
+        assert!(!straight_ok(0, IRect::default(), full, 1., IRect::default()));
+    }
 }

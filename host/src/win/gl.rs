@@ -745,4 +745,23 @@ mod tests {
         drv.destroy(c2);
         drv.destroy(c1);
     }
+
+    #[test]
+    fn present_rect_invariants() {
+        use tinydroid_core::gl::host::present_rect;
+        for &(sw, sh) in &[(480, 854), (1280, 720), (1080, 2340)] {
+            for &(w, h) in &[(sw, sh), (sw * 2, sh * 2), (1920, 1080), (640, 360)] {
+                assert_eq!(present_rect([0, 0, sw, sh], sw, sh, w, h), [0, 0, w, h]);
+                assert_eq!(present_rect([0, 0, 0, 0], sw, sh, w, h), [0, 0, w, h]);
+                for &(l, t, r, b) in &[(1, 0, sw - 1, sh), (0, 24, sw, sh - 24), (sw / 8, sh / 8, sw - sw / 8, sh - sh / 8)] {
+                    let [x0, y0, x1, y1] = present_rect([l, t, r, b], sw, sh, w, h);
+                    assert!(0 <= x0 && x0 < x1 && x1 <= w, "x bounds {x0}..{x1} in 0..{w}");
+                    assert!(0 <= y0 && y0 < y1 && y1 <= h, "y bounds {y0}..{y1} in 0..{h}");
+                    if (w, h) == (sw, sh) {
+                        assert_eq!([x0, y0, x1, y1], [l, sh - b, r, sh - t]);
+                    }
+                }
+            }
+        }
+    }
 }

@@ -119,7 +119,7 @@ macro_rules! own { ($($n:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)*) => {
     #[allow(non_snake_case, clippy::too_many_arguments)] impl Card { $(fn $n(&self, $($a: $t),*) $(-> $r)? { unsafe { std::mem::transmute::<usize, unsafe extern "system" fn($($t),*) $(-> $r)?>(self.o.$n)($($a),*) } })* }
 } }
 own! {
-    glGetError() -> u32; glGetString(e: u32) -> *const c_char; glGetStringi(e: u32, i: u32) -> *const c_char; glGetIntegerv(e: u32, p: *mut i32); glEnable(e: u32); glDisable(e: u32); glFlush();
+    glGetError() -> u32; glGetString(e: u32) -> *const c_char; glGetStringi(e: u32, i: u32) -> *const c_char; glGetIntegerv(e: u32, p: *mut i32); glEnable(e: u32); glDisable(e: u32); glFlush(); glClear(m: u32); glClearColor(r: f32, g: f32, b: f32, a: f32);
     glGenFramebuffers(n: i32, p: *mut u32); glDeleteFramebuffers(n: i32, p: *const u32); glBindFramebuffer(t: u32, n: u32); glFramebufferRenderbuffer(t: u32, a: u32, k: u32, n: u32); glCheckFramebufferStatus(t: u32) -> u32; glFramebufferTexture2D(t: u32, a: u32, k: u32, n: u32, l: i32);
     glGenRenderbuffers(n: i32, p: *mut u32); glDeleteRenderbuffers(n: i32, p: *const u32); glBindRenderbuffer(t: u32, n: u32); glRenderbufferStorage(t: u32, f: u32, w: i32, h: i32);
     glDrawBuffers(n: i32, p: *const u32); glReadBuffer(e: u32); glInvalidateFramebuffer(t: u32, n: i32, p: *const u32);
@@ -380,7 +380,7 @@ impl Shot {
 impl Drop for Shot { fn drop(&mut self) { if self.col != 0 { let s = self.sync.replace(0); self.g.spare.borrow_mut().push((self.col, self.w, self.h, self.f, s)); return; } self.rest(); self.g.pool.borrow_mut().push((self.buf, self.size)); } }
 /// What lies above a picture that goes into the window by itself: some lines of the screen as pixels that have alpha, colours multiplied with it.
 #[derive(Default)]
-pub struct Above { pub id: u64, /* the screen */ pub w: i32, pub h: i32, /* the first of the lines, and the one behind the last */ pub t: i32, pub b: i32, pub px: Vec<u32> }
+pub struct Above { pub id: u64, /* the screen */ pub w: i32, pub h: i32, /* the first of the lines, and the one behind the last */ pub t: i32, pub b: i32, pub px: Vec<u32>, pub place: [i32; 4] }
 /// The same as a texture, and the program that draws it
 #[derive(Default)]
 struct Over { prog: u32, tex: u32, at: i32, id: u64, bad: bool }
@@ -432,6 +432,13 @@ pub fn front(s: &Shot) -> bool {
     s.g.direct.set(there || env().3);
     there && s.col != 0
 }
+pub fn present_rect(place: [i32; 4], sw: i32, sh: i32, w: i32, h: i32) -> [i32; 4] {
+    let [l, t, r, b] = place;
+    if sw <= 0 || sh <= 0 || r <= l || b <= t || (l == 0 && t == 0 && r == sw && b == sh) { return [0, 0, w, h]; }
+    let sx = |x: i32| ((x as i64 * w as i64 + sw as i64 / 2) / sw as i64).clamp(0, w as i64) as i32;
+    let sy = |y: i32| ((y as i64 * h as i64 + sh as i64 / 2) / sh as i64).clamp(0, h as i64) as i32;
+    [sx(l), h - sy(b), sx(r), h - sy(t)]
+}
 /// Put a frame into the window by itself, with what lies above it. False if that cannot be (yet)
 pub fn present(s: &Shot, a: &Above) -> bool {
     let d = card();
@@ -451,10 +458,15 @@ pub fn present(s: &Shot, a: &Above) -> bool {
         d.lag.all = (d.lag.all.0 + 1, d.lag.all.1 + late);
         d.glDeleteSync(f);
     }
+    let [dx0, dy0, dx1, dy1] = present_rect(a.place, a.w, a.h, w, h);
     d.glDisable(0x0c11); // GL_SCISSOR_TEST: never clip blit with stale scissor
     d.glViewport(0, 0, w, h);
     d.glBindFramebuffer(0x8ca9, 0);
-    d.glBlitFramebuffer(0, 0, s.w, s.h, 0, 0, w, h, 0x4000, if (w, h) == (s.w, s.h) { 0x2600 } else { 0x2601 });
+    if [dx0, dy0, dx1, dy1] != [0, 0, w, h] {
+        d.glClearColor(0., 0., 0., 1.);
+        d.glClear(0x4000);
+    }
+    d.glBlitFramebuffer(0, 0, s.w, s.h, dx0, dy0, dx1, dy1, 0x4000, if (dx1 - dx0, dy1 - dy0) == (s.w, s.h) { 0x2600 } else { 0x2601 });
     if a.b > a.t { s.g.over.borrow_mut().draw(d, a, w, h); }
     let psync = d.glFenceSync(0x9117, 0);
     s.sync.set(psync);
@@ -861,6 +873,16 @@ static OWN: &[Named] = &[
 #[cfg(test)]
 mod tests {
     use super::translate;
+
+    #[test]
+    fn present_rect_maps_fullscreen_and_letterbox_correctly() {
+        assert_eq!(super::present_rect([0, 0, 1280, 720], 1280, 720, 1920, 1080), [0, 0, 1920, 1080]);
+        assert_eq!(super::present_rect([0, 0, 0, 0], 480, 854, 480, 854), [0, 0, 480, 854]);
+        assert_eq!(super::present_rect([1, 0, 479, 854], 480, 854, 480, 854), [1, 0, 479, 854]);
+        assert_eq!(super::present_rect([1, 0, 479, 854], 480, 854, 960, 1708), [2, 0, 958, 1708]);
+        assert_eq!(super::present_rect([0, 100, 480, 754], 480, 854, 480, 854), [0, 100, 480, 754]);
+        assert_eq!(super::present_rect([0, 0, 480, 427], 480, 854, 480, 854), [0, 427, 480, 854]);
+    }
 
     #[test]
     fn invalidate_framebuffer_is_noop_in_host_table() {

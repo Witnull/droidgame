@@ -31,7 +31,8 @@ public class Services extends Service {
     static void all(Suite s) {
         s.test("service of another process", () -> {
             final int auto = BIND_AUTO_CREATE;
-            Suite.eq(s.startService(new Intent(s, Services.class)), new ComponentName(s, Services.class)); heard();
+            Suite.eq(s.startService(new Intent(s, Services.class)), new ComponentName(s, Services.class)); heard("create", "start 1");
+            Suite.eq(s.stopService(new Intent(s, Services.class)), true); heard("destroy");
             // each kind of intent has its own answer, and is asked once
             Client a = new Client("a").bind(s, "one", auto); heard("create", "bind one", "a+one");
             Client b = new Client("b").bind(s, "two", auto); heard("bind two", "b+two");

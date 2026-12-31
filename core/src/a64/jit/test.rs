@@ -632,19 +632,42 @@ fn round_and_round(hands: usize, often: u32) {
 fn return_stack() {
     let _g = start(false);
     let mut l = Lab::new();
-    let mut w = vec![0xd503_201fu32; 32];
+    let mut r = Rng::new(0x5a5a_1234_9999);
+    let mut w = vec![0xd503_201fu32; 48];
     w[0..8].copy_from_slice(&[0xb400_00e0, 0xa9bf_7bfd, 0xaa00_03fd, 0xd100_0400, 0x97ff_fffc, 0x8b1d_0000, 0xa8c1_7bfd, 0xd65f_03c0]);
-    w[16..28].copy_from_slice(&[0xd280_0280, 0x97ff_ffef, 0xaa00_03e1, 0xd280_0140, 0xd63f_0040, 0x8b00_0021, 0x9400_0004, 0xd280_7ce0, 0x9100_1c20, HLT, 0x9100_13de, 0xd65f_03c0]);
-    let mut c = Cpu::default();
-    c.sp = l.base;
-    c.x[2] = l.at;
-    c.pc = l.at + 64;
-    check(&mut l, &c, &w, 100_000, "ras");
-    check(&mut l, &c, &w, 7, "ras slices");
-    jit().unwrap().forget(l.at, l.at + 128);
-    let mut b = c.clone();
-    let sb = loop { match run(&mut b, 100_000).0 { Stop::Budget => {} s => break s } };
-    assert_eq!((sb, b.x[0], b.x[1]), (Stop::Hle(0), 272, 265));
+    w[32..36].copy_from_slice(&[0xf100_0400, 0x9100_13de, 0xd65f_03c0, 0xd503_201f]);
+    for t in 0..80u64 {
+        let depth = 1 + r.below(22) as u32;
+        let depth2 = 1 + r.below(18) as u32;
+        let indirect = r.below(2) != 0;
+        let mismatch = r.below(2) != 0;
+        let fl_val = r.below(16) as u32;
+        w[16..30].copy_from_slice(&[
+            0xd280_0000 | (depth << 5),
+            0x97ff_ffef,
+            0xaa00_03e1,
+            0xd280_0000 | (depth2 << 5),
+            if indirect { 0xd63f_0040 } else { 0x97ff_ffec },
+            0x8b00_0021,
+            0xf100_0000 | (fl_val << 10) | 0x001f,
+            if mismatch { 0x9400_0009 } else { 0x9400_000b },
+            0xd280_7ce0,
+            0x9a81_1000,
+            0x9100_1c20,
+            HLT,
+            0xd503_201f,
+            0xd503_201f,
+        ]);
+        w[34] = 0xd65f_03c0;
+        w[35] = 0xd65f_03c0;
+        let mut c = Cpu::default();
+        c.sp = l.base;
+        c.x[2] = l.at;
+        c.x[0] = r.below(32);
+        c.pc = l.at + 64;
+        let slices = match t % 4 { 0 => 100_000, 1 => 1 + r.below(15) as u32, 2 => 16 + r.below(120) as u32, _ => 500 };
+        check(&mut l, &c, &w, slices, "ras prop");
+    }
 }
 #[test]
 fn little_room() { round_and_round(1, 0); }

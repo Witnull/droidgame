@@ -110,6 +110,14 @@ final class Gl {
             glBindBuffer(GLES30.GL_UNIFORM_BUFFER, n[2]); glBufferData(GLES30.GL_UNIFORM_BUFFER, 64, floats(1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1), GL_STATIC_DRAW); GLES30.glUniformBlockBinding(h, GLES30.glGetUniformBlockIndex(h, "B"), 3); GLES30.glBindBufferBase(GLES30.GL_UNIFORM_BUFFER, 3, n[2]);
             GLES30.glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, 4);
             near(pixel(8, 20), 0xff0000ff, 0); near(pixel(24, 20), 0x00ff00ff, 0); near(pixel(40, 20), 0x0000ffff, 0); near(pixel(56, 20), 0xffff00ff, 0);
+            int astc = texture(GL_TEXTURE_2D);
+            ByteBuffer ab = ByteBuffer.allocateDirect(16);
+            ab.put(new byte[] { (byte) 0xfc, (byte) 0xfd, -1, -1, -1, -1, -1, -1, 0, (byte) 0x20, 0, (byte) 0x80, 0, (byte) 0xe0, 0, -1 }).position(0);
+            glCompressedTexImage2D(GL_TEXTURE_2D, 0, 0x93b0, 4, 4, 0, 16, ab);
+            eq(glGetError(), 0);
+            GLES30.glBindVertexArray(0); glBindBuffer(GL_ARRAY_BUFFER, 0);
+            program("attribute vec2 a; varying vec2 v; void main() { v = a * .5 + .5; gl_Position = vec4(a, 0., 1.); }", "precision mediump float; varying vec2 v; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, v); }");
+            all(); near(pixel(16, 16), 0x2080e0ff, 2);
             close();
         });
         s.test("opengl es 1", () -> {

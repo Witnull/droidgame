@@ -60,6 +60,8 @@ class Other {
             // whoever lists what is installed makes a File of each of these
             for (android.content.pm.ApplicationInfo a : p.getInstalledApplications(0)) for (String x : new String[] { a.sourceDir, a.publicSourceDir, a.nativeLibraryDir, a.dataDir, a.processName }) if (x == null) throw new AssertionError(a.packageName + " has something missing");
             eq(new File(p.getApplicationInfo("android", 0).sourceDir).exists(), true);
+            eq(p.getPackageInfo("id.tinydroid.home", 0).packageName, "id.tinydroid.home");
+            try { p.getPackageInfo("id.tinydroid.not_queried", 0); eq(1, 2); } catch (android.content.pm.PackageManager.NameNotFoundException e) { }
             android.content.pm.ResolveInfo h = p.resolveActivity(new android.content.Intent("android.intent.action.MAIN").addCategory("android.intent.category.HOME"), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY); eq(h.activityInfo.packageName, "id.tinydroid.home");
             s.startActivity(new android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)); Phonebook.until(s, () -> Touch.windows().stream().anyMatch(v -> v.hasWindowFocus() && Touch.see(v).contains("Downloads")));
             new android.app.Instrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); Phonebook.until(s, s::hasWindowFocus);

@@ -201,7 +201,7 @@ const S3TC: &[(&str, &[i32])] = &[("GL_EXT_texture_compression_s3tc", &[0x83f0, 
 const MANY: usize = 256;
 /// Contexts with the same objects. Each of them says which buffer pixels are read into at the moment.
 #[derive(Default)]
-pub struct Group { ctxs: RefCell<Vec<(u64, Rc<Cell<u32>>)>>, /* a context of our own, and its framebuffer object: nobody else's settings are in the way */ own: Cell<(u64, u32)>, /* frames go to the window by themselves */ direct: Cell<bool>, /* memory for frames: name, size, format */ spare: RefCell<Vec<(u32, i32, i32, u32)>>, /* buffers for finished frames, and their size */ pool: RefCell<Vec<(u32, usize)>>, shots: RefCell<Vec<Weak<Shot>>>, /* textures of videos */ ext: RefCell<std::collections::HashSet<u32>>, /* shaders that look at videos: their text, what they call them */ sh: RefCell<HashMap<u32, (String, Vec<String>)>>, /* the same for programs: name and place */ pr: RefCell<HashMap<u32, Vec<(String, i32)>>>, /* one texture that stands for another one */ same: RefCell<HashMap<u32, u32>>, /* what lies above the picture in the window */ over: RefCell<Over> }
+pub struct Group { ctxs: RefCell<Vec<(u64, Rc<Cell<u32>>)>>, /* a context of our own, and its framebuffer object: nobody else's settings are in the way */ own: Cell<(u64, u32)>, /* frames go to the window by themselves */ direct: Cell<bool>, /* memory for frames: name, size, format, present sync */ spare: RefCell<Vec<(u32, i32, i32, u32, usize)>>, /* buffers for finished frames, and their size */ pool: RefCell<Vec<(u32, usize)>>, shots: RefCell<Vec<Weak<Shot>>>, /* textures of videos */ ext: RefCell<std::collections::HashSet<u32>>, /* shaders that look at videos: their text, what they call them */ sh: RefCell<HashMap<u32, (String, Vec<String>)>>, /* the same for programs: name and place */ pr: RefCell<HashMap<u32, Vec<(String, i32)>>>, /* one texture that stands for another one */ same: RefCell<HashMap<u32, u32>>, /* what lies above the picture in the window */ over: RefCell<Over> }
 impl Group {
     /// Some context of these has to be the current one, no matter which. The buffer that is bound in it for reading
     /// Our own context is the current one; its framebuffer object
@@ -226,7 +226,11 @@ impl Drop for Gpu {
         let d = card();
         if self.g.ctxs.borrow().len() == 1 { for s in self.g.shots.borrow_mut().drain(..) { if let Some(s) = s.upgrade() { s.fetch(); } } }
         self.g.ctxs.borrow_mut().retain(|c| c.0 != self.h);
-        if self.g.ctxs.borrow().is_empty() && self.g.own.get().0 != 0 { d.now(0); d.drv.destroy(self.g.own.replace((0, 0)).0); }
+        if self.g.ctxs.borrow().is_empty() && self.g.own.get().0 != 0 {
+            for s in self.g.spare.borrow_mut().drain(..) { if s.4 != 0 { d.glDeleteSync(s.4); } d.glDeleteRenderbuffers(1, &s.0); }
+            d.now(0);
+            d.drv.destroy(self.g.own.replace((0, 0)).0);
+        }
         if d.cur == self.h { d.now(0); }
         d.drv.destroy(self.h);
     }
@@ -336,7 +340,7 @@ impl Shot {
     /// The contexts are about to go: keep the pixels.
     fn fetch(&self) { if self.all.borrow().is_none() { let v = unsafe { std::slice::from_raw_parts(self.px(), (self.w * self.h * 4) as usize) }.to_vec(); self.rest(); *self.all.borrow_mut() = Some(v); } }
 }
-impl Drop for Shot { fn drop(&mut self) { if self.col != 0 { let s = self.sync.replace(0); if s != 0 && self.g.enter().is_some() { card().glDeleteSync(s); } self.g.spare.borrow_mut().push((self.col, self.w, self.h, self.f)); return; } self.rest(); self.g.pool.borrow_mut().push((self.buf, self.size)); } }
+impl Drop for Shot { fn drop(&mut self) { if self.col != 0 { let s = self.sync.replace(0); self.g.spare.borrow_mut().push((self.col, self.w, self.h, self.f, s)); return; } self.rest(); self.g.pool.borrow_mut().push((self.buf, self.size)); } }
 /// What lies above a picture that goes into the window by itself: some lines of the screen as pixels that have alpha, colours multiplied with it.
 #[derive(Default)]
 pub struct Above { pub id: u64, /* the screen */ pub w: i32, pub h: i32, /* the first of the lines, and the one behind the last */ pub t: i32, pub b: i32, pub px: Vec<u32> }
@@ -408,9 +412,13 @@ pub fn present(s: &Shot, a: &Above) -> bool {
         d.lag.all = (d.lag.all.0 + 1, d.lag.all.1 + late);
         d.glDeleteSync(f);
     }
+    d.glDisable(0x0c11); // GL_SCISSOR_TEST: never clip blit with stale scissor
+    d.glViewport(0, 0, w, h);
     d.glBindFramebuffer(0x8ca9, 0);
     d.glBlitFramebuffer(0, 0, s.w, s.h, 0, 0, w, h, 0x4000, if (w, h) == (s.w, s.h) { 0x2600 } else { 0x2601 });
     if a.b > a.t { s.g.over.borrow_mut().draw(d, a, w, h); }
+    let psync = d.glFenceSync(0x9117, 0);
+    s.sync.set(psync);
     let look = |x: i32, y: i32| { let d = card(); let mut p = [0u8; 4]; d.glBindFramebuffer(0x8ca8, 0); d.glReadPixels(x, h - 1 - y, 1, 1, 0x1908, 0x1401, p.as_mut_ptr()); u32::from_le_bytes(p) & 0xff_ffff };
     d.lag.sync = [last, d.glFenceSync(0x9117, 0)];
     d.lag.long = card().drv.show(&look);
@@ -433,8 +441,25 @@ pub fn swap(c: &mut Context, s: &SurfaceRc, win: bool) -> Shown {
     if g.g.direct.get() && !q.keep {
         // the picture goes to whoever shows it, the next one is drawn into other memory
         let k = (q.w, q.h, shade(q));
-        let old = { let mut l = g.g.spare.borrow_mut(); let n = l.iter().position(|s| (s.1, s.2, s.3) == k).map(|i| l.swap_remove(i).0); for s in l.iter().filter(|s| (s.1, s.2, s.3) != k) { d.glDeleteRenderbuffers(1, &s.0); } l.retain(|s| (s.1, s.2, s.3) == k); n };
-        let new = old.unwrap_or_else(|| memory(k.2, k.0, k.1));
+        let (mut old_rb, mut old_sync) = (0u32, 0usize);
+        {
+            let mut l = g.g.spare.borrow_mut();
+            if let Some(i) = l.iter().position(|s| (s.1, s.2, s.3) == k) {
+                let s = l.swap_remove(i);
+                old_rb = s.0;
+                old_sync = s.4;
+            }
+            for s in l.iter().filter(|s| (s.1, s.2, s.3) != k) {
+                if s.4 != 0 { d.glDeleteSync(s.4); }
+                d.glDeleteRenderbuffers(1, &s.0);
+            }
+            l.retain(|s| (s.1, s.2, s.3) == k);
+        }
+        if old_sync != 0 {
+            d.glWaitSync(old_sync, 0, u64::MAX);
+            d.glDeleteSync(old_sync);
+        }
+        let new = if old_rb != 0 { old_rb } else { memory(k.2, k.0, k.1) };
         let col = std::mem::replace(&mut q.card.as_mut().unwrap().col, new);
         let sync = d.glFenceSync(0x9117, 0);
         let s = Rc::new(Shot { g: g.g.clone(), col, f: k.2, sync: Cell::new(sync), buf: 0, size: 0, w: q.w, h: q.h, at: Cell::new(std::ptr::null()), all: Default::default() });

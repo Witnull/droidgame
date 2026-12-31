@@ -57,7 +57,7 @@ final class KeyEditor {
     }
 
     private static final int BG_BAR = 0xeb0d1424, BG_PILL = 0xff1b2a47, BG_ACCENT = 0xff2f9e44, BG_RED = 0xffe03131, BG_HANDLE = 0xff38bdf8, BG_SEL = 0xff1d4ed8, BG_CTRL = 0xcc182848;
-    private static final int MODE_NONE = 0, MODE_MOVE = 1, MODE_RESIZE = 2, MODE_TIP = 3, MODE_PLACE_KEY = 4, MODE_KEY_FROM = 5, MODE_KEY_TO = 6;
+    private static final int MODE_NONE = 0, MODE_MOVE = 1, MODE_RESIZE = 2, MODE_TIP = 3, MODE_PLACE_KEY = 4;
     private static final String[] STICK_DIRS = { "Up", "Left", "Down", "Right" };
 
     private final Context c = new ContextThemeWrapper(Boot.thread.getApplication(), android.R.style.Theme_DeviceDefault_Light);
@@ -109,10 +109,9 @@ final class KeyEditor {
         bar.setPadding(dp(8), dp(8), dp(8), dp(6)); bar.setClickable(true);
 
         row1.setOrientation(LinearLayout.HORIZONTAL); row1.setGravity(Gravity.CENTER_VERTICAL);
-        row1.addView(spawnPill("+ Tap", "tap"));
+        row1.addView(spawnPill("+ Key", "tap"));
         row1.addView(spawnPill("+ WASD", "stick"));
         row1.addView(spawnPill("+ Swipe", "swipe"));
-        row1.addView(actionPill("+ Key", BG_PILL, () -> { sel = null; selSub = -1; mode = MODE_KEY_FROM; updateHint("Press source key to remap."); board.invalidate(); }));
         row1.addView(actionPill("↕", BG_PILL, () -> { FrameLayout.LayoutParams l = (FrameLayout.LayoutParams) bar.getLayoutParams(); l.gravity ^= Gravity.TOP ^ Gravity.BOTTOM; bar.setLayoutParams(l); }));
         row1.addView(actionPill(tr("Done"), BG_ACCENT, this::done));
 
@@ -187,12 +186,16 @@ final class KeyEditor {
                 if (a == MotionEvent.ACTION_UP && g != null) {
                     int[] bl = new int[2]; bar.getLocationOnScreen(bl);
                     boolean onBar = e.getRawX() >= bl[0] && e.getRawX() <= bl[0] + bar.getWidth() && e.getRawY() >= bl[1] && e.getRawY() <= bl[1] + bar.getHeight();
-                    if (onBar) {
-                        float ox = 0.5f + ((map.all.size() % 5) - 2) * 0.06f;
-                        float oy = 0.55f + ((map.all.size() / 5) % 3) * 0.06f;
+                    boolean clickOnly = Math.hypot(bx - x0, by - y0) < dp(8);
+                    if (onBar || clickOnly) {
+                        float ox = 0.5f + ((map.all.size() % 5) - 2) * 0.08f;
+                        float oy = 0.52f + ((map.all.size() / 5) % 3) * 0.09f;
                         moveEntryTo(g, ox * board.getWidth(), oy * board.getHeight());
                     }
                     commitEntry(g);
+                    if ("tap".equals(kind) || "swipe".equals(kind)) {
+                        updateHint("Key [" + Keymap.name(g.keys[0]) + "]: press any key to assign (or keep default) · Drag to move");
+                    }
                 }
                 board.invalidate();
                 return true;
@@ -363,12 +366,6 @@ final class KeyEditor {
             return;
         }
         if (k == KeyEvent.KEYCODE_HOME) return;
-        if (mode == MODE_KEY_FROM) { pendingKey = k; mode = MODE_KEY_TO; updateHint(Keymap.name(k) + ": press target key."); return; }
-        if (mode == MODE_KEY_TO) {
-            if (!Keymap.pad(k) && k != pendingKey) commitEntry(new Keymap.Entry("key", new int[] { pendingKey, k }));
-            pendingKey = 0; mode = MODE_NONE; updateHint(null); board.invalidate();
-            return;
-        }
         if (sel != null) {
             if (sel.is("stick")) {
                 int idx = selSub >= 0 ? selSub : 0;
@@ -404,7 +401,7 @@ final class KeyEditor {
             if (sel.is("stick") && selSub >= 0) hint.setText("WASD [" + STICK_DIRS[selSub] + " = " + Keymap.name(sel.keys[selSub]) + "]: press a key to change · Drag to move/scale");
             else hint.setText("Selected [" + sel.name() + "]: press a key to change · Drag to move · Blue dot to scale · × to delete");
         } else {
-            hint.setText("Drag +Tap / +WASD / +Swipe onto screen · Click to edit key · Drag to move/scale · × to delete");
+            hint.setText("Click or drag +Key / +WASD / +Swipe · Select a key & press keyboard to assign · × to delete");
         }
     }
 

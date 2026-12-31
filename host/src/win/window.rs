@@ -332,8 +332,8 @@ pub fn show(all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool) {
     if t.shown && (t.whole || fits()) { carry::go(job(Some(parts)), t.when); }
 }
 const BOTTOM: i32 = 2;
-const SIDE_BTNS: i32 = 11;
-const BTN_COOLDOWN_MS: [u64; (BOTTOM + SIDE_BTNS) as usize] = [120, 250, 120, 250, 300, 250, 350, 0, 500, 500, 500, 250, 250];
+const SIDE_BTNS: i32 = 7;
+const BTN_COOLDOWN_MS: [u64; (BOTTOM + SIDE_BTNS) as usize] = [120, 250, 120, 250, 250, 0, 500, 250, 250];
 const RATES: [u32; 5] = [0, 30, 60, 90, 120];
 fn cooldown_ok(last: Option<Instant>, now: Instant, min_ms: u64) -> bool {
     min_ms == 0 || last.map_or(true, |t| now.saturating_duration_since(t) >= Duration::from_millis(min_ms))
@@ -397,7 +397,7 @@ fn btn_rect_for(client: (i32, i32), bar: i32, side: i32, anim: f32, collapsed: b
         return if si == 0 { Rect { l: sl + 1, t: 4, r: client.0, b: bt.min(bar * 2) } } else { Rect::default() };
     }
     let bh = (side.min(bt / SIDE_BTNS.max(1))).max(24);
-    let gap = if si >= 7 { 8 } else if si >= 1 { 4 } else { 0 };
+    let gap = if si >= 5 { 8 } else if si >= 1 { 4 } else { 0 };
     let top = si * bh + gap;
     Rect { l: sl + 1, t: top, r: client.0, b: (top + bh).min(bt) }
 }
@@ -416,15 +416,11 @@ fn tip_text(i: i32, t: &State) -> String {
         1 => tr!("Home").into(),
         2 => if t.collapsed { "Show tools" } else { "Hide tools" }.into(),
         3 => if t.session.is_empty() { "Sessions".into() } else { format!("Session: {}", t.session) },
-        4 => tr!("Open APK").into(),
-        5 => "Keymap".into(),
-        6 => tr!("Rotate screen").into(),
-        7 => if t.muted || t.vol == 0 { "Volume: Muted".into() } else { format!("Volume: {}%", t.vol) },
-        8 => "Screenshot".into(),
-        9 => if t.net { tr!("Network on") } else { tr!("Network off") }.into(),
-        10 => match &t.update_sha { Some(s) => format!("Install update ({s})"), None => "Check for updates".into() },
-        11 => if t.fps == 0 { tr!("Dynamic FPS").to_string() } else { format!("{} FPS", t.fps) },
-        12 => if t.big { tr!("Window") } else { tr!("Full screen") }.into(),
+        4 => "Keymap".into(),
+        5 => if t.muted || t.vol == 0 { "Volume: Muted".into() } else { format!("Volume: {}%", t.vol) },
+        6 => "Screenshot".into(),
+        7 => match &t.update_sha { Some(s) => format!("Settings · Update ({s})"), None => if t.fps == 0 { format!("Settings · {}", tr!("Dynamic FPS")) } else { format!("Settings · {} FPS", t.fps) } },
+        8 => if t.big { tr!("Window") } else { tr!("Full screen") }.into(),
         _ => String::new(),
     }
 }
@@ -437,15 +433,11 @@ unsafe fn draw_icon(dc: H, id: i32, r: Rect, col: u32, bg: u32, t: &State) {
         1 => 1,
         2 => if t.collapsed { 11 } else { 2 },
         3 => 15,
-        4 => 3,
-        5 => 4,
-        6 => 5,
-        7 => if t.muted || t.vol == 0 { 12 } else { 6 },
-        8 => 7,
-        9 => if !t.net { 13 } else { 8 },
-        10 => 16,
-        11 => 9,
-        12 => if t.big { 14 } else { 10 },
+        4 => 4,
+        5 => if t.muted || t.vol == 0 { 12 } else { 6 },
+        6 => 7,
+        7 => 9,
+        8 => if t.big { 14 } else { 10 },
         _ => return,
     };
     super::svg::draw(dc, idx, cx, cy, sz, col, bg);
@@ -465,9 +457,9 @@ unsafe fn draw_bar(dc: H) {
         FillRect(dc, &Rect { l: sl, t: 0, r: sl + 1, b: bt }, sep);
         if !t.collapsed && t.side_anim > 0.5 {
             let r1 = btn_rect(BOTTOM);
-            let r7 = btn_rect(BOTTOM + 7);
+            let r5 = btn_rect(BOTTOM + 5);
             if r1.b > 0 { FillRect(dc, &Rect { l: sl + 6, t: r1.b + 1, r: t.client.0 - 6, b: r1.b + 2 }, sep); }
-            if r7.t > 4 { FillRect(dc, &Rect { l: sl + 6, t: r7.t - 3, r: t.client.0 - 6, b: r7.t - 2 }, sep); }
+            if r5.t > 4 { FillRect(dc, &Rect { l: sl + 6, t: r5.t - 3, r: t.client.0 - 6, b: r5.t - 2 }, sep); }
         }
     }
     for i in 0..(BOTTOM + SIDE_BTNS) {
@@ -482,9 +474,9 @@ unsafe fn draw_bar(dc: H) {
             SelectObject(dc, old_b);
             SelectObject(dc, old_p);
         }
-        let col = if i == 10 && t.update_sha.is_some() { ACCENT } else if (i == 9 && !t.net) || (i == 7 && (t.muted || t.vol == 0)) { DIM } else { LIGHT };
+        let col = if i == 7 && t.update_sha.is_some() { ACCENT } else if i == 5 && (t.muted || t.vol == 0) { DIM } else { LIGHT };
         draw_icon(dc, i, r, col, bg, t);
-        if i == 10 && t.update_sha.is_some() {
+        if i == 7 && t.update_sha.is_some() {
             let dot = CreateSolidBrush(ACCENT);
             let old_p = SelectObject(dc, npen);
             let old_b = SelectObject(dc, dot);
@@ -532,20 +524,23 @@ unsafe fn choose() {
     let upd_lbl = match &t.update_sha { Some(s) => format!("Install update ({s})"), None => "Check for updates".into() };
     more(0, 16, &upd_lbl);
     more(0x800, 0, "");
+    more(0, 17, tr!("Open APK"));
+    more(if t.net { 8 } else { 0 }, 18, if t.net { tr!("Network on") } else { tr!("Network off") });
+    more(0x800, 0, "");
     for (i, r) in RATES.iter().enumerate() { AppendMenuW(m, if *r == t.fps { 8 } else { 0 }, i + 1, wide(&if *r == 0 { tr!("Dynamic (follows the monitor, as needed)").to_string() } else { format!("{r} FPS") }).as_ptr()); }
     more(0x800, 0, "");
     for (i, x) in [tr!("Game mode: automatic"), tr!("Game mode: on"), tr!("Game mode: off")].iter().enumerate() { more(if t.how == i as u8 { 8 } else { 0 }, 20 + i, x); }
     more(0x800, 0, "");
     more(if t.anim { 8 } else { 0 }, 15, "UI animations");
-    for (id, x, key) in [(10, tr!("Rotate screen"), "Ctrl+R"), (11, tr!("Show FPS"), "F10"), (12, if t.big { tr!("Exit full screen") } else { tr!("Full screen") }, "F11"), (13, "Volume Up", ""), (14, "Volume Down", "")] { let lbl = if key.is_empty() { x.to_string() } else { format!("{x}\t{key}") }; more(0, id, &lbl); }
-    let r = btn_rect(11);
+    for (id, x, key) in [(10, tr!("Rotate screen"), "Ctrl+R"), (11, tr!("Show FPS"), "F10"), (12, if t.big { tr!("Exit full screen") } else { tr!("Full screen") }, "F11")] { let lbl = format!("{x}\t{key}"); more(0, id, &lbl); }
+    let r = btn_rect(7);
     let mut p = Point { x: r.l - 4, y: r.t.max(8) };
     ClientToScreen(t.wnd, &mut p);
     t.modal = true;
     let i = super::resting(|| TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0));
     t.modal = false;
     DestroyMenu(m);
-    match i { 1..=5 => push_ask(&mut t.asks, Ask::Fps(RATES[i as usize - 1])), 10 => push_ask(&mut t.asks, Ask::Turn), 11 => push_ask(&mut t.asks, Ask::Meter), 12 => toggle(), 13 => key(24), 14 => key(25), 15 => { t.anim = !t.anim; t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(t.wnd, std::ptr::null(), 0); } 16 => push_ask(&mut t.asks, Ask::Update), 20..=22 => push_ask(&mut t.asks, Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
+    match i { 1..=5 => push_ask(&mut t.asks, Ask::Fps(RATES[i as usize - 1])), 10 => push_ask(&mut t.asks, Ask::Turn), 11 => push_ask(&mut t.asks, Ask::Meter), 12 => toggle(), 15 => { t.anim = !t.anim; t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(t.wnd, std::ptr::null(), 0); } 16 => push_ask(&mut t.asks, Ask::Update), 17 => pick(None), 18 => push_ask(&mut t.asks, Ask::Net), 20..=22 => push_ask(&mut t.asks, Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
 }
 unsafe fn sessions_menu() {
     let t = s();
@@ -799,7 +794,7 @@ unsafe fn toggle_vol_flyout() {
         RegisterClassExW(&wc);
     });
     let lay = vol_layout(dpi());
-    let r = btn_rect(7);
+    let r = btn_rect(5);
     let mut p = Point { x: r.l - lay.w - 4, y: (r.t + r.b - lay.h) / 2 };
     ClientToScreen(t.wnd, &mut p);
     let mon = MonitorFromWindow(t.wnd, 2);
@@ -985,15 +980,11 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                         else { t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(w, std::ptr::null(), 0); }
                     }
                     3 => sessions_menu(),
-                    4 => pick(None),
-                    5 => push_ask(&mut t.asks, Ask::Keymap),
-                    6 => push_ask(&mut t.asks, Ask::Turn),
-                    7 => toggle_vol_flyout(),
-                    8 => push_ask(&mut t.asks, Ask::Shot),
-                    9 => push_ask(&mut t.asks, Ask::Net),
-                    10 => push_ask(&mut t.asks, Ask::Update),
-                    11 => choose(),
-                    12 => toggle(),
+                    4 => push_ask(&mut t.asks, Ask::Keymap),
+                    5 => toggle_vol_flyout(),
+                    6 => push_ask(&mut t.asks, Ask::Shot),
+                    7 => choose(),
+                    8 => toggle(),
                     _ => {}
                 }
             }
@@ -1014,7 +1005,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
         0x08 => { release(); return 0; }
         0x205 | 0x20c => {
-            if m == 0x205 && button(at.0, at.1) == 7 {
+            if m == 0x205 && button(at.0, at.1) == 5 {
                 let (v, mu, l) = vol_toggle_mute(t.vol, t.muted, t.last_vol);
                 apply_volume(v, mu, l);
                 return 0;
@@ -1026,7 +1017,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         0x20a | 0x20e => {
             let mut p = Point { x: at.0, y: at.1 };
             ScreenToClient(w, &mut p);
-            if m == 0x20a && button(p.x, p.y) == 7 {
+            if m == 0x20a && button(p.x, p.y) == 5 {
                 let n = (a >> 16) as i16;
                 let base = if t.muted { 0 } else { t.vol };
                 let v = vol_step(base, if n > 0 { 5 } else { -5 });
@@ -1045,9 +1036,9 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             let (ctrl, alt, again) = (GetKeyState(0x11) < 0, GetKeyState(0x12) < 0, b >> 30 & 1 != 0);
             if a == 0x56 && ctrl && !alt { paste(); return 0; }
             // what is for the window and not for the device
-            if a == 0x52 && ctrl && !alt { if !again && btn_ready(6) { push_ask(&mut t.asks, Ask::Turn); } t.mute = true; return 0; }
+            if a == 0x52 && ctrl && !alt { if !again && btn_ready(7) { push_ask(&mut t.asks, Ask::Turn); } t.mute = true; return 0; }
             if a == 0x53 && ctrl && !alt && GetKeyState(0x10) < 0 { if !again && btn_ready(3) { sessions_menu(); } t.mute = true; return 0; }
-            if a == 0x7a || a == 13 && alt { if !again && btn_ready(12) { toggle(); } return 0; }
+            if a == 0x7a || a == 13 && alt { if !again && btn_ready(8) { toggle(); } return 0; }
             if a == 0x79 { if !again { push_ask(&mut t.asks, Ask::Meter); } return 0; }
             // (Ctrl+Shift+F9 is for the keys of a game and never a text: core/src/keymap.rs)
             let k = which(a, b);
@@ -1649,9 +1640,10 @@ mod tests {
     #[test]
     fn compact_bars_layout_properties() {
         let (bar, side) = (30, 36);
-        for &(cw, ch) in &[(516, 884), (1316, 750), (1920, 1080)] {
+        for &(cw, ch) in &[(516, 884), (854, 480), (1316, 750), (1920, 1080)] {
             for collapsed in [false, true] {
                 let anim = if collapsed { 0.0 } else { 1.0 };
+                let mut rects: Vec<(i32, i32, i32, i32)> = Vec::new();
                 for i in 0..(BOTTOM + SIDE_BTNS) {
                     let r = btn_rect_for((cw, ch), bar, side, anim, collapsed, false, false, i);
                     if collapsed && i > BOTTOM {
@@ -1659,6 +1651,11 @@ mod tests {
                     } else {
                         assert!(r.r > r.l && r.b > r.t && r.l >= 0 && r.t >= 0 && r.r <= cw && r.b <= ch);
                         assert_eq!(hit_button((cw, ch), bar, side, anim, collapsed, false, false, (r.l + r.r) / 2, (r.t + r.b) / 2), i);
+                        for prev in &rects {
+                            let overlap = r.l < prev.2 && r.r > prev.0 && r.t < prev.3 && r.b > prev.1;
+                            assert!(!overlap, "button {i} overlaps on {cw}x{ch}");
+                        }
+                        rects.push((r.l, r.t, r.r, r.b));
                     }
                 }
                 assert_eq!(hit_button((cw, ch), bar, side, anim, collapsed, true, false, cw - 2, ch - 2), -1);

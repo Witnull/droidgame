@@ -21,6 +21,7 @@ pub fn hide() { unsafe { let f = &mut *std::ptr::addr_of_mut!(FRONT); if f.on { 
 fn like() -> Pfd { Pfd { size: std::mem::size_of::<Pfd>() as u16, ver: 1, flags: 0x25, kind: 0, colour: 32, rest: [0; 6], alpha: 8, more: [0; 6], depth: 24, stencil: 8, aux: 0, layer: 0, res: 0, masks: [0; 3] } }
 
 fn gdi(n: &CStr) -> Result<usize, String> { match far("gdi32.dll", n) { 0 => Err(format!("gdi32.dll has no {n:?}")), p => Ok(p) } }
+fn vsync_interval() -> i32 { if std::env::var("TINYDROID_VSYNC").as_deref() == Ok("0") { 0 } else { 1 } }
 /// `big`: not OpenGL ES even if there is some, to try out how it goes without
 pub fn open(big: bool) -> Result<Box<dyn Driver>, String> {
     unsafe {
@@ -86,8 +87,8 @@ impl Driver for Wgl {
             }
             if f.at != at { SetWindowPos(f.wnd, 0, at[0], at[1], at[2], at[3], 0x14); f.at = at; }
             if (self.cur)(f.dc, c as usize) == 0 { return None; }
-            // when a picture is due we know ourselves
-            if new { let p = self.address(c"wglSwapIntervalEXT"); if p != 0 { let p: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(p); p(0); } }
+            // avoid screen tearing on high-Hz monitors; override with TINYDROID_VSYNC=0
+            if new { let p = self.address(c"wglSwapIntervalEXT"); if p != 0 { let p: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(p); p(vsync_interval()); } }
         }
         Some((at[2], at[3]))
     }
@@ -97,10 +98,10 @@ impl Driver for Wgl {
             let e = &mut *std::ptr::addr_of_mut!(EYE);
             let t = self.since[0].elapsed();
             let want = e.due(f.at, look);
+            let vsync = vsync_interval() != 0;
             let s = std::time::Instant::now();
             (self.swap)(f.dc);
-            // it does not wait for the monitor, `window` has said so: for the card, then
-            let long = (t + s.elapsed()) * 4 >= self.since[0] - self.since[1];
+            let long = if vsync { false } else { (t + s.elapsed()) * 4 >= self.since[0] - self.since[1] };
             if !f.on { ShowWindow(f.wnd, 8); f.on = true; }
             super::window::drew();
             if let Some(want) = want { e.see(f, want); }

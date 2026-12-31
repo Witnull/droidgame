@@ -53,7 +53,11 @@ pub fn check_now() -> Result<Option<(String, String)>, String> {
         .args(["-4", "-fsSL", "--max-time", "15", VERSION_URL])
         .output()
         .map_err(|e| format!("curl: {e}"))?;
-    if !out.status.success() { return Err("Could not reach update server".into()); }
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("404") { return Err("No published release yet (404)".into()); }
+        return Err("Could not reach update server".into());
+    }
     let body = String::from_utf8_lossy(&out.stdout);
     let Some(sha) = parse_version(&body) else { return Ok(None); };
     if sha.eq_ignore_ascii_case(BUILD_SHA) { Ok(None) } else { Ok(Some((sha, asset_url(ASSET)))) }

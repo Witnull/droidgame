@@ -35,18 +35,55 @@ pub trait Driver {
 }
 
 // ---- which way ----
+/// Which host graphics driver backend to use on platforms that support more than one
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend { Vulkan, D3d11, Wgl, Desktop }
 /// 0: as it fits, 1: processor, 2: graphics card. What the command line says, and what somebody has set
 static WAY: AtomicU8 = AtomicU8::new(0);
 static SET: AtomicU8 = AtomicU8::new(0);
 static PREFER: AtomicBool = AtomicBool::new(false);
+static VULKAN: AtomicBool = AtomicBool::new(true);
 fn named(s: &str) -> Option<u8> { Some(match s { "auto" => 0, "cpu" => 1, "gpu" => 2, _ => return None }) }
 pub fn way(s: &str) -> bool { named(s).map(|w| WAY.store(w, Relaxed)).is_some() }
 pub fn setting(s: &str) -> bool { named(s).map(|w| SET.store(w, Relaxed)).is_some() }
+/// Prefer ANGLE over Vulkan instead of legacy WGL OpenGL when available (Windows)
+pub fn vulkan(on: bool) { VULKAN.store(on, Relaxed); }
 /// Heavy games are better off with the graphics card. To be called before the first context is made
 pub fn prefer_gpu(on: bool) { PREFER.store(on, Relaxed); }
 /// Is this a game, that may expect what the drivers of phones do?
 pub fn game() -> bool { PREFER.load(Relaxed) }
-fn env() -> &'static (u8, bool, bool, bool, bool) { static E: std::sync::OnceLock<(u8, bool, bool, bool, bool)> = std::sync::OnceLock::new(); E.get_or_init(|| { let v = std::env::var("TINYDROID_GL").unwrap_or_default(); (v.split(',').find_map(named).unwrap_or(0), v.split(',').any(|x| x == "desktop"), v.split(',').any(|x| x == "noastc"), v.split(',').any(|x| x == "direct"), v.split(',').any(|x| x == "nodraw")) }) }
+fn env() -> &'static (u8, bool, bool, bool, bool, Option<Backend>) {
+    static E: std::sync::OnceLock<(u8, bool, bool, bool, bool, Option<Backend>)> = std::sync::OnceLock::new();
+    E.get_or_init(|| {
+        let v = std::env::var("TINYDROID_GL").unwrap_or_default();
+        (
+            v.split(',').find_map(named).unwrap_or(0),
+            v.split(',').any(|x| x == "desktop"),
+            v.split(',').any(|x| x == "noastc"),
+            v.split(',').any(|x| x == "direct"),
+            v.split(',').any(|x| x == "nodraw"),
+            parse_backend(&v),
+        )
+    })
+}
+pub fn parse_backend(v: &str) -> Option<Backend> {
+    let mut picked = None;
+    for tok in v.split(',').map(str::trim) {
+        match tok {
+            "desktop" => picked = Some(Backend::Desktop),
+            "wgl" | "opengl" => picked = Some(Backend::Wgl),
+            "d3d11" | "angle-d3d11" => picked = Some(Backend::D3d11),
+            "vulkan" | "angle" | "angle-vk" => picked = Some(Backend::Vulkan),
+            _ => {}
+        }
+    }
+    picked
+}
+pub fn select_backend(env_override: Option<Backend>, pref_vulkan: bool) -> Backend {
+    env_override.unwrap_or(if pref_vulkan { Backend::Vulkan } else { Backend::Wgl })
+}
+/// Requested host graphics backend (TINYDROID_GL overrides saved preference)
+pub fn backend() -> Backend { select_backend(env().5, VULKAN.load(Relaxed)) }
 /// For tests: the big OpenGL even if there is OpenGL ES
 pub fn desktop() -> bool { env().1 }
 /// 0: no, 1: if it is a real one, 2: whatever there is

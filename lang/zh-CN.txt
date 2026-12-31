@@ -1119,3 +1119,9 @@ Play 游戏离线访客
 
 Use a local guest profile when a game asks for Play Games sign-in.
 当游戏请求登录 Play 游戏时使用本地访客档案。
+
+Use Vulkan (ANGLE)
+使用 Vulkan (ANGLE)
+
+Translates OpenGL ES to Vulkan for better game compatibility on Windows. Turn this off to use legacy OpenGL.
+将 OpenGL ES 转换为 Vulkan 以提升 Windows 上的游戏兼容性。关闭以使用传统 OpenGL。

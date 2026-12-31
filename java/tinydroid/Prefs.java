@@ -119,6 +119,9 @@ public final class Prefs {
     /** Do pictures that the graphics card has drawn go into the window by themselves? */
     public static boolean straight() { return !get("straight", "1").equals("0"); }
     public static void straight(boolean on) { put("straight", on ? null : "0"); }
+    /** Use Google ANGLE over Vulkan instead of legacy WGL OpenGL on Windows. */
+    public static boolean vulkan() { return !get("vulkan", "1").equals("0"); }
+    public static void vulkan(boolean on) { put("vulkan", on ? null : "0"); }
 
     // ---- built-in game / Play Services compatibility (zero telemetry) ----
     public static boolean gms() { String s = android.os.SystemProperties.get("tinydroid.gms", ""); return !(s.isEmpty() ? get("gms", "1") : s).equals("0"); }

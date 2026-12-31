@@ -1119,3 +1119,9 @@ Tamu luring Play Games
 
 Use a local guest profile when a game asks for Play Games sign-in.
 Gunakan profil tamu lokal saat game meminta masuk ke Play Games.
+
+Use Vulkan (ANGLE)
+Gunakan Vulkan (ANGLE)
+
+Translates OpenGL ES to Vulkan for better game compatibility on Windows. Turn this off to use legacy OpenGL.
+Menerjemahkan OpenGL ES ke Vulkan agar game lebih kompatibel di Windows. Matikan untuk memakai OpenGL lama.

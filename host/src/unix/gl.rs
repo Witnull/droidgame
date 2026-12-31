@@ -1,14 +1,15 @@
 //! OpenGL ES of this computer through EGL: loaded when somebody wants it, without a window and without a display server.
 //! TINYDROID_GL=gpu,direct,window measures how long it takes with one: memory that nobody looks at stands in for it.
-use tinydroid_core::gl::host::Driver;
+use tinydroid_core::gl::host::{Backend, Driver};
 use std::ffi::{c_char, c_void, CStr};
 
 extern "C" { fn dlopen(n: *const c_char, f: i32) -> *mut c_void; fn dlsym(h: *mut c_void, n: *const c_char) -> *mut c_void; }
 type P = usize;
 struct Lib { get: unsafe extern "C" fn(*const c_char) -> P, make: unsafe extern "C" fn(P, P, P, *const i32) -> P, kill: unsafe extern "C" fn(P, P) -> u32, cur: unsafe extern "C" fn(P, P, P, P) -> u32 }
 pub struct Egl { f: Lib, gl: *mut c_void, dpy: P, cfg: P, surf: P, es: bool, pbuffer: unsafe extern "C" fn(P, P, *const i32) -> P, win: P }
-/// `big`: the big OpenGL instead of OpenGL ES, to try out how it goes on Windows without the latter
-pub fn open(big: bool) -> Result<Box<dyn Driver>, String> {
+/// `backend`: Desktop uses the big OpenGL instead of OpenGL ES
+pub fn open(backend: Backend) -> Result<Box<dyn Driver>, String> {
+    let big = matches!(backend, Backend::Desktop);
     unsafe {
         let e = dlopen(c"libEGL.so.1".as_ptr(), 2 | 256);
         let gl = dlopen(if big { c"libGL.so.1".as_ptr() } else { c"libGLESv2.so.2".as_ptr() }, 2 | 256);

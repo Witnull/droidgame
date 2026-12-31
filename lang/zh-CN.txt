@@ -1105,32 +1105,5 @@ Delete the keys of {0}?
 Open a game first, then press Ctrl+Shift+F9.
 请先打开游戏，再按 Ctrl+Shift+F9。
 
-Press a key or a gamepad button.
-请按一个键或手柄按钮。
-
-Press a key or a gamepad button, or click a circle to delete it.
-请按一个键或手柄按钮，或点击圆圈将其删除。
-
-{0}: click the place that it touches, or drag for a swipe.
-{0}：点击要触摸的位置，或拖动来设置滑动。
-
-Stick
-摇杆
-
-{0}: click the center of the stick, or drag from there to its edge. For other keys, press the ones for up, left, down and right.
-{0}：点击摇杆中心，或从中心拖动到边缘。如需使用其他按键，请依次按下代表上、左、下、右的按键。
-
-Another key
-其他按键
-
-Press the key that is to be another one.
-请按下你实际要用的键。
-
-{0}: press the key that the app gets instead.
-{0}：请按下要发送给应用的键。
-
-{0} is used already. Replace it?
-{0} 已被占用。要替换吗？
-
 Space
 空格

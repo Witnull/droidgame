@@ -1105,32 +1105,5 @@ Hapus tombol untuk {0}?
 Open a game first, then press Ctrl+Shift+F9.
 Buka game dulu, lalu tekan Ctrl+Shift+F9.
 
-Press a key or a gamepad button.
-Tekan tombol pada keyboard atau gamepad.
-
-Press a key or a gamepad button, or click a circle to delete it.
-Tekan tombol pada keyboard atau gamepad, atau klik lingkaran untuk menghapusnya.
-
-{0}: click the place that it touches, or drag for a swipe.
-{0}: klik tempat yang disentuhnya, atau seret untuk usapan.
-
-Stick
-Stik
-
-{0}: click the center of the stick, or drag from there to its edge. For other keys, press the ones for up, left, down and right.
-{0}: klik tengah stik, atau seret dari sana ke tepinya. Untuk tombol lain, tekan tombol untuk atas, kiri, bawah, lalu kanan.
-
-Another key
-Tombol lain
-
-Press the key that is to be another one.
-Tekan tombol yang akan menjadi tombol lain.
-
-{0}: press the key that the app gets instead.
-{0}: tekan tombol yang diterima aplikasi sebagai gantinya.
-
-{0} is used already. Replace it?
-{0} sudah dipakai. Ganti?
-
 Space
 Spasi

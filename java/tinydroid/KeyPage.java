@@ -84,7 +84,7 @@ public final class KeyPage extends Activity {
     private void edit(Apps.App a) { Prefs.keys(a.pkg); startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.pkg, a.main)); }
     private void copy(Keymap m, Apps.App to) {
         Keymap t = new Keymap(to.pkg);
-        Runnable r = () -> { t.on = true; t.all.clear(); t.all.addAll(m.all); t.write(); changed(); };
+        Runnable r = () -> { t.on = true; t.alpha = m.alpha; t.all.clear(); t.all.addAll(m.all); t.write(); changed(); };
         if (t.all.isEmpty()) r.run(); else ask(tr("{0} has keys already. Replace them?", to.label), tr("Replace"), r);
     }
     private void choose(String title, List<Apps.App> l, Consumer<Apps.App> then) {

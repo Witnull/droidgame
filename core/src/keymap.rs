@@ -14,6 +14,8 @@ use crate::vm::Vm;
 
 /// So long a swipe takes, and so long it is from one step of it to the next, in ns
 const WAY: u64 = 150_000_000;
+const STICK_WAY: u64 = 48_000_000;
+const STICK_TURN: u64 = 24_000_000;
 const PACE: u64 = 8_000_000;
 /// Host-only sources: standard gamepad buttons, then left stick up, down, left and right. 820 cancels the pad.
 pub const PAD: std::ops::Range<i32> = 800..820;
@@ -26,7 +28,7 @@ const WITH: [i32; 4] = [113, 114, 59, 60];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Does { Tap, Swipe, Stick, Key(i32) }
-struct Entry { does: Does, keys: [i32; 4], at: [f32; 4], /* which of its keys are down */ down: u8, /* when its swipe began; 0: none is under way */ since: u64 }
+struct Entry { does: Does, keys: [i32; 4], at: [f32; 4], down: u8, since: u64, dur: u64, from: [f32; 2], cur: [f32; 2] }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act { /* down, up or move, which finger, where on the screen */ Touch(i32, i32, f32, f32), /* down or up, and which one */ Key(i32, i32), /* for the layer in which the map is made */ Pressed(i32), Edit }
 #[derive(Default)]
@@ -41,21 +43,27 @@ fn entry(l: &str) -> Option<Entry> {
     let (mut keys, mut at) = ([0; 4], [0.; 4]);
     for i in 0..n { keys[i] = key(1 + i).filter(|k| !OUT.contains(k) && *k != PAD.end)?; }
     for i in 0..m { at[i] = part(1 + n + i)?; }
-    Some(Entry { does, keys, at, down: 0, since: 0 })
+    Some(Entry { does, keys, at, down: 0, since: 0, dur: 0, from: [0.; 2], cur: [0.; 2] })
 }
 fn read(s: &str) -> Vec<Entry> { if s.lines().any(|l| l.trim() == "off") { vec![] } else { s.lines().filter_map(entry).collect() } }
 /// A place on a screen of this size, and never beside it
 fn on((w, h): (f32, f32), x: f32, y: f32) -> (f32, f32) { (x.clamp(0., w - 1.), y.clamp(0., h - 1.)) }
 impl Entry {
     fn first(&self, s: (f32, f32)) -> (f32, f32) { on(s, self.at[0] * s.0, self.at[1] * s.1) }
-    /// Where the finger of a stick is while these keys are down
-    fn stick(&self, s: (f32, f32)) -> (f32, f32) {
+    fn stick_target(&self, s: (f32, f32)) -> (f32, f32) {
         let k = |b: u8| (self.down >> b & 1) as f32;
         let (x, y) = (k(3) - k(1), k(2) - k(0));
         let far = self.at[2] * s.0.min(s.1) / x.hypot(y).max(1.);
         on(s, self.at[0] * s.0 + x * far, self.at[1] * s.1 + y * far)
     }
-    /// How far a swipe has come
+    fn stick_at(&self, now: u64, s: (f32, f32)) -> (f32, f32) {
+        let to = self.stick_target(s);
+        if self.since == 0 || self.dur == 0 { return if self.cur != [0., 0.] || self.down != 0 { on(s, self.cur[0] * s.0, self.cur[1] * s.1) } else { to }; }
+        let t = (now.saturating_sub(self.since) as f32 / self.dur as f32).min(1.);
+        let (fx, fy) = (self.from[0] * s.0, self.from[1] * s.1);
+        on(s, fx + (to.0 - fx) * t, fy + (to.1 - fy) * t)
+    }
+    fn set_cur(&mut self, p: (f32, f32), s: (f32, f32)) { self.cur = [p.0 / s.0.max(1.), p.1 / s.1.max(1.)]; }
     fn swipe(&self, now: u64, s: (f32, f32)) -> (f32, f32) {
         let t = (now.saturating_sub(self.since) as f32 / WAY as f32).min(1.);
         on(s, (self.at[0] + (self.at[2] - self.at[0]) * t) * s.0, (self.at[1] + (self.at[3] - self.at[1]) * t) * s.1)
@@ -68,7 +76,7 @@ impl Map {
             // A swipe can still be moving after its button came up. Leave the keyboard and mouse alone.
             for k in PAD { self.key(1, k, 0, now, s); }
             for (i, e) in self.all.iter_mut().enumerate() {
-                if e.since != 0 && PAD.contains(&e.keys[0]) {
+                if e.does == Does::Swipe && e.since != 0 && PAD.contains(&e.keys[0]) {
                     let p = e.swipe(now, s);
                     self.out.push(Act::Touch(1, i as i32 + 1, p.0, p.1));
                     e.since = 0;
@@ -110,37 +118,57 @@ impl Map {
                 out.push(Act::Touch(0, who, p.0, p.1));
             },
             Does::Stick => {
-                if was == 0 { out.push(Act::Touch(0, who, p.0, p.1)); }
-                let up = e.down == 0;
-                if up { e.down = was; }
-                // (it says once more where it is before it lifts: a finger that has rested does not throw anything)
-                let q = e.stick(s);
-                out.push(Act::Touch(2, who, q.0, q.1));
-                if up { e.down = 0; out.push(Act::Touch(1, who, q.0, q.1)); }
+                if was == 0 {
+                    e.from = [p.0 / s.0.max(1.), p.1 / s.1.max(1.)];
+                    e.cur = e.from;
+                    (e.since, e.dur, self.went) = (now.max(1), STICK_WAY, now);
+                    out.push(Act::Touch(0, who, p.0, p.1));
+                } else if e.down == 0 {
+                    e.down = was;
+                    let q = e.stick_at(now, s);
+                    e.down = 0;
+                    (e.since, e.dur, e.cur) = (0, 0, [0., 0.]);
+                    out.push(Act::Touch(2, who, q.0, q.1));
+                    out.push(Act::Touch(1, who, q.0, q.1));
+                } else {
+                    let old_down = e.down;
+                    e.down = was;
+                    let q = e.stick_at(now, s);
+                    e.down = old_down;
+                    e.set_cur(q, s);
+                    e.from = e.cur;
+                    (e.since, e.dur, self.went) = (now.max(1), STICK_TURN, now);
+                }
             }
         }
         true
     }
-    /// Everything that keys hold is let go: fingers, and other keys. A key that is still down does nothing until it is pressed again.
     fn lift(&mut self, now: u64, s: (f32, f32)) {
         for (i, e) in self.all.iter_mut().enumerate() {
-            let p = match e.does { Does::Swipe => e.swipe(now, s), Does::Stick => e.stick(s), _ => e.first(s) };
+            let p = match e.does { Does::Swipe => e.swipe(now, s), Does::Stick => e.stick_at(now, s), _ => e.first(s) };
             let there = if e.does == Does::Swipe { e.since != 0 } else { e.down != 0 };
-            (e.down, e.since) = (0, 0);
+            (e.down, e.since, e.dur, e.cur) = (0, 0, 0, [0., 0.]);
             if there { self.out.push(if let Does::Key(c) = e.does { Act::Key(1, c) } else { Act::Touch(1, i as i32 + 1, p.0, p.1) }); }
         }
     }
-    /// Swipes that are under way go on. How long until the next step?
     fn go(&mut self, now: u64, s: (f32, f32)) -> u64 {
         if self.all.iter().all(|e| e.since == 0) { return u64::MAX; }
         if now < self.went + PACE { return self.went + PACE - now; }
         self.went = now;
         for (i, e) in self.all.iter_mut().enumerate().filter(|e| e.1.since != 0) {
-            let (p, who) = (e.swipe(now, s), i as i32 + 1);
-            self.out.push(Act::Touch(2, who, p.0, p.1));
-            if now >= e.since + WAY { e.since = 0; self.out.push(Act::Touch(1, who, p.0, p.1)); }
+            let who = i as i32 + 1;
+            if e.does == Does::Stick {
+                let p = e.stick_at(now, s);
+                e.set_cur(p, s);
+                self.out.push(Act::Touch(2, who, p.0, p.1));
+                if now >= e.since + e.dur { e.since = 0; e.dur = 0; }
+            } else {
+                let p = e.swipe(now, s);
+                self.out.push(Act::Touch(2, who, p.0, p.1));
+                if now >= e.since + WAY { e.since = 0; self.out.push(Act::Touch(1, who, p.0, p.1)); }
+            }
         }
-        PACE
+        if self.all.iter().any(|e| e.since != 0) { PACE } else { u64::MAX }
     }
 }
 
@@ -199,6 +227,19 @@ pub fn begin(vm: &mut Vm, edit: bool) {
 }
 /// Somebody begins to write text, or has done so: until then every key is what it is.
 pub fn typing(vm: &mut Vm, on: bool) { if on { lift(vm); } vm.ext.fw.keymap.typing = on; }
+impl Map {
+    pub fn load_text(&mut self, s: &str) { self.all = read(s); self.held.clear(); self.out.clear(); }
+    pub fn sim_key(&mut self, action: i32, code: i32, now_ns: u64, size: (f32, f32)) -> (bool, Vec<(i32, i32, f32, f32)>) {
+        let hit = self.key(action, code, 0, now_ns, size);
+        let evs = std::mem::take(&mut self.out).into_iter().filter_map(|a| match a { Act::Touch(t, id, x, y) => Some((t, id, x, y)), _ => None }).collect();
+        (hit, evs)
+    }
+    pub fn sim_go(&mut self, now_ns: u64, size: (f32, f32)) -> (u64, Vec<(i32, i32, f32, f32)>) {
+        let d = self.go(now_ns, size);
+        let evs = std::mem::take(&mut self.out).into_iter().filter_map(|a| match a { Act::Touch(t, id, x, y) => Some((t, id, x, y)), _ => None }).collect();
+        (d, evs)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -233,8 +274,7 @@ mod tests {
 
     #[test]
     fn keymap_lines() {
-        // what nobody understands is left out: too short, beside the screen, no number, the way out, an unknown word
-        let m = read("tap 51 0.25 0.5\n\ntap 52\ntap 52 0.5\ntap 52 1.5 0.5\ntap 52 NaN 0.5\ntap x 0.5 0.5\ntap -1 0.5 0.5\ntap 4 0.5 0.5\ntap 3 0.5 0.5\nturbo 52 0.5 0.5\nkey 52\nstick 51 29 47 0.2 0.8 0.1\n\u{fffd}\nkey 38 66\n");
+        let m = read("alpha 0.30\ntap 51 0.25 0.5 1.25\n\ntap 52\ntap 52 0.5\ntap 52 1.5 0.5\ntap 52 NaN 0.5\ntap x 0.5 0.5\ntap -1 0.5 0.5\ntap 4 0.5 0.5\ntap 3 0.5 0.5\nturbo 52 0.5 0.5\nkey 52\nstick 51 29 47 32 0.2 0.8\n\u{fffd}\nkey 38 66\n");
         assert_eq!(m.iter().map(|e| (e.does, e.keys[0])).collect::<Vec<_>>(), [(Does::Tap, 51), (Does::Key(66), 38)]);
         assert!(read("tap 51 0.25 0.5\noff\n").is_empty() && read("").is_empty());
     }
@@ -258,15 +298,23 @@ mod tests {
     }
     #[test]
     fn keymap_sticks() {
-        // up, left, down, right around (100, 200), 40 far
         let mut m = map("stick 51 29 47 32 0.5 0.5 0.2");
-        near(&key(&mut m, 0, 51, 0).1, &[Touch(0, 1, 100., 200.), Touch(2, 1, 100., 160.)]);
-        near(&key(&mut m, 0, 32, 10).1, &[Touch(2, 1, 128.28, 171.72)]);
-        near(&key(&mut m, 1, 51, 20).1, &[Touch(2, 1, 140., 200.)]);
-        // left and right together are neither
-        near(&key(&mut m, 0, 29, 30).1, &[Touch(2, 1, 100., 200.)]);
-        near(&key(&mut m, 1, 32, 40).1, &[Touch(2, 1, 60., 200.)]);
-        near(&key(&mut m, 1, 29, 50).1, &[Touch(2, 1, 60., 200.), Touch(1, 1, 60., 200.)]);
+        let go = |m: &mut Map, ms: u64| (m.go(ms * 1_000_000, S), std::mem::take(&mut m.out));
+        near(&key(&mut m, 0, 51, 0).1, &[Touch(0, 1, 100., 200.)]);
+        near(&go(&mut m, 24).1, &[Touch(2, 1, 100., 180.)]);
+        let (next_d, acts) = go(&mut m, 48);
+        assert_eq!(next_d, u64::MAX);
+        near(&acts, &[Touch(2, 1, 100., 160.)]);
+        assert_eq!(go(&mut m, 5000), (u64::MAX, vec![]));
+        assert_eq!(key(&mut m, 0, 32, 5000).1, vec![]);
+        near(&go(&mut m, 5024).1, &[Touch(2, 1, 128.28, 171.72)]);
+        assert_eq!(key(&mut m, 1, 51, 5030).1, vec![]);
+        near(&go(&mut m, 5054).1, &[Touch(2, 1, 140., 200.)]);
+        assert_eq!(key(&mut m, 0, 29, 5060).1, vec![]);
+        near(&go(&mut m, 5084).1, &[Touch(2, 1, 100., 200.)]);
+        assert_eq!(key(&mut m, 1, 32, 5090).1, vec![]);
+        near(&go(&mut m, 5114).1, &[Touch(2, 1, 60., 200.)]);
+        near(&key(&mut m, 1, 29, 5120).1, &[Touch(2, 1, 60., 200.), Touch(1, 1, 60., 200.)]);
     }
     #[test]
     fn keymap_swipes() {
@@ -287,6 +335,8 @@ mod tests {
     fn keymap_lets_go() {
         let mut m = map("tap 51 0.5 0.5\nkey 38 66\nswipe 45 0 0.5 1 0.5\nstick 19 21 20 22 0.5 0.5 0.2");
         for k in [51, 38, 45, 22] { key(&mut m, 0, k, 0); }
+        m.go(60_000_000, S);
+        m.out.clear();
         m.lift(75_000_000, S);
         near(&std::mem::take(&mut m.out), &[Touch(1, 1, 100., 200.), Key(1, 66), Touch(1, 3, 100., 200.), Touch(1, 4, 140., 200.)]);
         // the keys are still down: they do nothing before they are pressed again, and the app does not hear that they come up
@@ -317,13 +367,15 @@ mod tests {
         let mut m = map("stick 816 818 817 819 0.5 0.5 0.2");
         key(&mut m, 0, 816, 0);
         key(&mut m, 0, 819, 1);
-        m.lift(2, S);
+        m.go(40_000_000, S);
+        m.out.clear();
+        m.lift(50_000_000, S);
         near(&std::mem::take(&mut m.out), &[Touch(1, 1, 128.28, 171.72)]);
         m.all = read("key 816 66");
-        assert_eq!(key(&mut m, 0, 816, 3), (true, vec![]));
-        assert_eq!(key(&mut m, 1, 816, 4), (true, vec![]));
-        assert_eq!(key(&mut m, 0, 816, 5).1, [Key(0, 66)]);
-        assert_eq!(key(&mut m, 1, 820, 6).1, [Key(1, 66)]);
+        assert_eq!(key(&mut m, 0, 816, 51), (true, vec![]));
+        assert_eq!(key(&mut m, 1, 816, 52), (true, vec![]));
+        assert_eq!(key(&mut m, 0, 816, 53).1, [Key(0, 66)]);
+        assert_eq!(key(&mut m, 1, 820, 54).1, [Key(1, 66)]);
         assert!(read("key 29 800\nkey 29 820\ntap 820 0 0").is_empty());
     }
     #[test]

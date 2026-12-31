@@ -1514,4 +1514,52 @@ mod roadmap_tests {
             }
         }
     }
+
+    #[test]
+    fn keymap_wasd_swipe_and_hold_property() {
+        let mut m = tinydroid_core::keymap::Map::default();
+        m.load_text("alpha 0.30\ntap 62 0.85 0.80 1.40\nstick 51 29 47 32 0.25 0.75 0.15\n");
+        let sz = (1000.0f32, 1000.0f32);
+        let (cx, cy, rad) = (250.0f32, 750.0f32, 150.0f32);
+        let (hit, evs) = m.sim_key(0, 51, 1_000_000, sz);
+        assert!(hit);
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].0, 0);
+        assert!((evs[0].2 - cx).abs() < 0.5 && (evs[0].3 - cy).abs() < 0.5);
+
+        let mut last_y = cy;
+        let mut steps = 0;
+        for ms in (9..=60u64).step_by(8) {
+            let (_d, mv) = m.sim_go(ms * 1_000_000, sz);
+            for e in mv {
+                assert_eq!(e.0, 2, "must not lift while W is held");
+                assert!(e.3 <= last_y + 0.01, "must swipe monotonically upward");
+                last_y = e.3;
+                steps += 1;
+            }
+        }
+        assert!(steps >= 4, "expected smooth multi-step swipe, got {steps}");
+        assert!((last_y - (cy - rad)).abs() < 0.5, "did not reach top edge: {last_y}");
+
+        let (d_hold, ev_hold) = m.sim_go(5_000_000_000, sz);
+        assert_eq!(d_hold, u64::MAX);
+        assert!(ev_hold.is_empty(), "must hold steadily without lifting");
+
+        let (hit_d, ev_d) = m.sim_key(0, 32, 5_010_000_000, sz);
+        assert!(hit_d && ev_d.is_empty());
+        let (_d, mv_diag) = m.sim_go(5_040_000_000, sz);
+        assert_eq!(mv_diag.len(), 1);
+        assert_eq!(mv_diag[0].0, 2);
+        let diag = rad / std::f32::consts::SQRT_2;
+        assert!((mv_diag[0].2 - (cx + diag)).abs() < 1.0 && (mv_diag[0].3 - (cy - diag)).abs() < 1.0);
+
+        assert!(m.sim_key(1, 51, 5_050_000_000, sz).0);
+        let (_d, mv_r) = m.sim_go(5_080_000_000, sz);
+        assert!((mv_r[0].2 - (cx + rad)).abs() < 1.0 && (mv_r[0].3 - cy).abs() < 1.0);
+
+        let (_hit_up, ev_up) = m.sim_key(1, 32, 5_100_000_000, sz);
+        assert_eq!(ev_up.len(), 2);
+        assert_eq!((ev_up[0].0, ev_up[1].0), (2, 1));
+        assert!((ev_up[1].2 - (cx + rad)).abs() < 1.0);
+    }
 }

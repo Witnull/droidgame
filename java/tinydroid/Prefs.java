@@ -172,6 +172,7 @@ public final class Prefs {
         // (another one may have opened instead)
         String e = get("edit-keys", ""); keys(null);
         if (e.equals(Pm.get().app.packageName)) KeyEditor.soon(100);
+        else if (!Pm.get().home()) KeyEditor.hudSoon(100);
         unity = !Pm.get().home() && Pm.get().unity();
         decide();
     }

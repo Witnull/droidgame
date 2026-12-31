@@ -11,200 +11,503 @@ import java.util.*;
 
 import static tinydroid.Sys.tr;
 
-/**
- * A layer over the app in front, in which somebody says what the keys do there: one has to see a game to say where a finger goes. The app goes on below it and keeps the focus. The keys come here
- * meanwhile (core/src/keymap.rs), and a click is a place for the key that was pressed.
- */
 final class KeyEditor {
     private static KeyEditor now;
-    /** Ctrl+Shift+F9: it opens, or it is done. Called by the runtime. */
+    private static View hud;
+    private static WindowManager hudWm;
+
     static void toggle(String s) {
         if (now != null) now.done();
         else if (Pm.get().home()) Sys.host("toast 5000 " + tr("Open a game first, then press Ctrl+Shift+F9."));
-        // (an app that has just begun may have nothing yet above which it could lie)
         else if (Wm.get().focus == null) soon(100);
-        else now = new KeyEditor();
+        else { hideHud(); now = new KeyEditor(); }
     }
-    /** A key, while it is open. Called by the runtime. */
     static void pressed(String k) { if (now != null) now.key(Integer.parseInt(k)); }
-    /** As soon as the app has a window; it is asked so many times */
     static void soon(int times) { new Handler(Boot.looper).postDelayed(() -> { if (now != null) return; if (Wm.get().focus != null) toggle(""); else if (times > 1) soon(times - 1); }, 200); }
+    static void hudSoon(int times) { new Handler(Boot.looper).postDelayed(() -> { if (now != null) return; if (Wm.get().focus != null) syncHud(); else if (times > 1) hudSoon(times - 1); }, 250); }
+
+    static void hideHud() {
+        if (hud != null && hudWm != null) { try { hudWm.removeView(hud); } catch (Exception ignored) { } }
+        hud = null; hudWm = null;
+    }
+    static void syncHud() {
+        hideHud();
+        if (now != null || Pm.get().home() || Pm.get().app == null) return;
+        Keymap m = new Keymap(Pm.get().app.packageName);
+        if (!m.on || m.all.isEmpty() || m.alpha <= 0.01f) return;
+        Context ctx = new ContextThemeWrapper(Boot.thread.getApplication(), android.R.style.Theme_DeviceDefault_Light);
+        WindowManager wm = ctx.getSystemService(WindowManager.class);
+        if (wm == null) return;
+        View v = new View(ctx) {
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final float d = ctx.getResources().getDisplayMetrics().density;
+            @Override protected void onDraw(Canvas g) {
+                int a = Math.round(Keymap.clamp(m.alpha, 0f, 1f) * 255f);
+                if (a <= 0) return;
+                int save = g.saveLayerAlpha(0, 0, getWidth(), getHeight(), a);
+                for (Keymap.Entry e : m.all) drawControl(g, p, e, m.all, getWidth(), getHeight(), d, false, false, -1);
+                g.restoreToCount(save);
+            }
+        };
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT);
+        lp.setTitle("KeyHud");
+        try { wm.addView(v, lp); hud = v; hudWm = wm; } catch (Exception ignored) { }
+    }
+
+    private static final int BG_BAR = 0xeb0d1424, BG_PILL = 0xff1b2a47, BG_ACCENT = 0xff2f9e44, BG_RED = 0xffe03131, BG_HANDLE = 0xff38bdf8, BG_SEL = 0xff1d4ed8, BG_CTRL = 0xcc182848;
+    private static final int MODE_NONE = 0, MODE_MOVE = 1, MODE_RESIZE = 2, MODE_TIP = 3, MODE_PLACE_KEY = 4, MODE_KEY_FROM = 5, MODE_KEY_TO = 6;
+    private static final String[] STICK_DIRS = { "Up", "Left", "Down", "Right" };
 
     private final Context c = new ContextThemeWrapper(Boot.thread.getApplication(), android.R.style.Theme_DeviceDefault_Light);
     private final WindowManager w = c.getSystemService(WindowManager.class);
     private final Keymap map = new Keymap(Pm.get().app.packageName);
     private final FrameLayout all = new FrameLayout(c);
-    private final LinearLayout bar = new LinearLayout(c), buttons = new LinearLayout(c);
-    private final TextView hint = new TextView(c);
+    private final LinearLayout bar = new LinearLayout(c), row1 = new LinearLayout(c), row2 = new LinearLayout(c);
+    private final TextView hint = new TextView(c), alphaLabel = new TextView(c);
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /** What comes next: a key, the place that it touches, that of a stick, a key that is to be another one, which one that is, the answer to a question */
-    private static final int KEY = 0, PLACE = 1, STICK = 2, FROM = 3, TO = 4, ANSWER = 5;
-    private int step, key, turn;
-    /** The keys of a stick: up, left, down, right */
-    private int[] four;
-    /** Where the finger came down that clicks or drags here, and where it is */
-    private float x0, y0, x, y;
-    private boolean drags;
+    private Keymap.Entry sel, ghost;
+    private int selSub = -1, mode = MODE_NONE, pendingKey;
+    private float x0, y0, x, y, origX, origY, origX2, origY2, origScale;
+    private boolean moved, spawning;
+    private String spawnKind;
     private int dp(float v) { return Math.round(v * c.getResources().getDisplayMetrics().density); }
+    private float density() { return c.getResources().getDisplayMetrics().density; }
 
     private final View board = new View(c) {
         @Override public boolean onTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
             x = e.getX(); y = e.getY();
-            if (a == MotionEvent.ACTION_DOWN) { x0 = x; y0 = y; }
-            drags = a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE;
-            if (a == MotionEvent.ACTION_UP) clicked();
+            if (a == MotionEvent.ACTION_DOWN) onDown(x, y);
+            else if (a == MotionEvent.ACTION_MOVE) onMove(x, y);
+            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) onUp(a == MotionEvent.ACTION_UP);
             invalidate();
             return true;
         }
         @Override protected void onDraw(Canvas g) {
-            g.drawColor(0x66000000);
-            for (Keymap.Entry e : map.all) show(g, e);
-            if (drags && (step == PLACE || step == STICK)) show(g, made());
+            g.drawColor(0x55000000);
+            int alpha = Math.max(96, Math.round(Keymap.clamp(map.alpha, 0f, 1f) * 255f));
+            for (Keymap.Entry e : map.all) {
+                boolean isSel = e == sel;
+                int save = g.saveLayerAlpha(0, 0, getWidth(), getHeight(), isSel ? 255 : alpha);
+                drawControl(g, p, e, map.all, getWidth(), getHeight(), density(), true, isSel, isSel ? selSub : -1);
+                g.restoreToCount(save);
+            }
+            if (ghost != null) drawControl(g, p, ghost, map.all, getWidth(), getHeight(), density(), true, true, -1);
         }
     };
 
     private KeyEditor() {
         Sys.host("keys edit");
-        // whoever writes text in the app goes on with that afterwards
         Misc.Ime.away(true);
         all.addView(board, new FrameLayout.LayoutParams(-1, -1));
-        GradientDrawable g = new GradientDrawable(); g.setColor(Color.WHITE); g.setCornerRadius(dp(14));
-        bar.setOrientation(LinearLayout.VERTICAL); bar.setBackground(g); bar.setElevation(dp(6)); bar.setPadding(dp(8), dp(12), dp(8), dp(4));
-        // what lies below it is not meant by a click on it
-        bar.setClickable(true);
-        hint.setTextSize(15); hint.setTextColor(Browse.INK); hint.setMinLines(2); hint.setPadding(dp(10), 0, dp(10), dp(2));
-        LinearLayout.LayoutParams e = new LinearLayout.LayoutParams(-2, -2); e.gravity = Gravity.END;
-        // (as wide as that for every text, so that the buttons stay where they are)
-        bar.addView(hint, new LinearLayout.LayoutParams(dp(310), -2)); bar.addView(buttons, e);
-        FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL); l.topMargin = dp(32); l.bottomMargin = dp(12);
-        all.addView(bar, l);
-        begin();
-        WindowManager.LayoutParams a = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-        a.setTitle("KeyEditor");
-        w.addView(all, a);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(BG_BAR); bg.setCornerRadius(dp(12)); bg.setStroke(dp(1), 0xff2c3d5e);
+        bar.setOrientation(LinearLayout.VERTICAL); bar.setBackground(bg); bar.setElevation(dp(8));
+        bar.setPadding(dp(8), dp(8), dp(8), dp(6)); bar.setClickable(true);
+
+        row1.setOrientation(LinearLayout.HORIZONTAL); row1.setGravity(Gravity.CENTER_VERTICAL);
+        row1.addView(spawnPill("+ Tap", "tap"));
+        row1.addView(spawnPill("+ WASD", "stick"));
+        row1.addView(spawnPill("+ Swipe", "swipe"));
+        row1.addView(actionPill("+ Key", BG_PILL, () -> { sel = null; selSub = -1; mode = MODE_KEY_FROM; updateHint("Press source key to remap."); board.invalidate(); }));
+        row1.addView(actionPill("↕", BG_PILL, () -> { FrameLayout.LayoutParams l = (FrameLayout.LayoutParams) bar.getLayoutParams(); l.gravity ^= Gravity.TOP ^ Gravity.BOTTOM; bar.setLayoutParams(l); }));
+        row1.addView(actionPill(tr("Done"), BG_ACCENT, this::done));
+
+        row2.setOrientation(LinearLayout.HORIZONTAL); row2.setGravity(Gravity.CENTER_VERTICAL);
+        row2.setPadding(dp(4), dp(6), dp(4), dp(2));
+        TextView opTitle = new TextView(c);
+        opTitle.setText("Opacity"); opTitle.setTextSize(12); opTitle.setTextColor(0xffcbd5e1);
+        opTitle.setPadding(0, 0, dp(8), 0);
+        SeekBar seek = new SeekBar(c);
+        seek.setMax(100);
+        seek.setProgress(Math.round(Keymap.clamp(map.alpha, 0f, 1f) * 100f));
+        seek.setProgressTintList(ColorStateList.valueOf(BG_HANDLE));
+        seek.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        alphaLabel.setText(seek.getProgress() + "%"); alphaLabel.setTextSize(12); alphaLabel.setTextColor(Color.WHITE);
+        alphaLabel.setMinWidth(dp(38)); alphaLabel.setGravity(Gravity.END);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int pr, boolean user) {
+                map.alpha = pr / 100f;
+                alphaLabel.setText(pr + "%");
+                if (user) save();
+                board.invalidate();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { save(); }
+        });
+        row2.addView(opTitle, new LinearLayout.LayoutParams(-2, -2));
+        row2.addView(seek, new LinearLayout.LayoutParams(0, -2, 1f));
+        row2.addView(alphaLabel, new LinearLayout.LayoutParams(-2, -2));
+
+        hint.setTextSize(11.5f); hint.setTextColor(0xff9fb4d8); hint.setPadding(dp(4), dp(2), dp(4), dp(2));
+        bar.addView(row1, new LinearLayout.LayoutParams(-2, -2));
+        bar.addView(row2, new LinearLayout.LayoutParams(-1, -2));
+        bar.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        bl.topMargin = dp(18); bl.bottomMargin = dp(12);
+        all.addView(bar, bl);
+        updateHint(null);
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        lp.setTitle("KeyEditor");
+        w.addView(all, lp);
     }
+
+    private View actionPill(String label, int color, Runnable r) {
+        TextView t = makePill(label, color);
+        t.setOnClickListener(v -> r.run());
+        return t;
+    }
+    private View spawnPill(String label, String kind) {
+        TextView t = makePill(label, BG_PILL);
+        t.setOnTouchListener((v, e) -> {
+            int[] loc = new int[2];
+            board.getLocationOnScreen(loc);
+            float bx = e.getRawX() - loc[0], by = e.getRawY() - loc[1];
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                spawning = true; spawnKind = kind; x0 = bx; y0 = by;
+                ghost = makeNew(kind, bx, by);
+                board.invalidate();
+                return true;
+            }
+            if (a == MotionEvent.ACTION_MOVE && spawning && ghost != null) {
+                moveEntryTo(ghost, bx, by);
+                board.invalidate();
+                return true;
+            }
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && spawning) {
+                spawning = false;
+                Keymap.Entry g = ghost; ghost = null;
+                if (a == MotionEvent.ACTION_UP && g != null) {
+                    int[] bl = new int[2]; bar.getLocationOnScreen(bl);
+                    boolean onBar = e.getRawX() >= bl[0] && e.getRawX() <= bl[0] + bar.getWidth() && e.getRawY() >= bl[1] && e.getRawY() <= bl[1] + bar.getHeight();
+                    if (onBar) {
+                        float ox = 0.5f + ((map.all.size() % 5) - 2) * 0.06f;
+                        float oy = 0.55f + ((map.all.size() / 5) % 3) * 0.06f;
+                        moveEntryTo(g, ox * board.getWidth(), oy * board.getHeight());
+                    }
+                    commitEntry(g);
+                }
+                board.invalidate();
+                return true;
+            }
+            return false;
+        });
+        return t;
+    }
+    private TextView makePill(String label, int color) {
+        TextView t = new TextView(c);
+        GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(8));
+        t.setBackground(d); t.setText(label); t.setTextSize(12); t.setTextColor(Color.WHITE);
+        t.setTypeface(Typeface.create("sans-serif-medium", 0));
+        t.setPadding(dp(9), dp(6), dp(9), dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(dp(3), 0, dp(3), 0);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private Keymap.Entry makeNew(String kind, float bx, float by) {
+        float w = Math.max(1f, board.getWidth()), h = Math.max(1f, board.getHeight());
+        float nx = Keymap.clamp(bx / w, 0.04f, 0.96f), ny = Keymap.clamp(by / h, 0.06f, 0.94f);
+        if ("stick".equals(kind)) return new Keymap.Entry("stick", new int[] { KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D }, nx, ny, 0.15f);
+        int k = map.nextUnusedKey();
+        if ("swipe".equals(kind)) return new Keymap.Entry("swipe", new int[] { k }, nx, ny, Keymap.clamp(nx + 0.14f, 0.04f, 0.96f), ny);
+        return new Keymap.Entry("tap", new int[] { k }, nx, ny);
+    }
+    private void moveEntryTo(Keymap.Entry e, float bx, float by) {
+        float w = Math.max(1f, board.getWidth()), h = Math.max(1f, board.getHeight());
+        float nx = Keymap.clamp(bx / w, 0.02f, 0.98f), ny = Keymap.clamp(by / h, 0.02f, 0.98f);
+        if (e.is("swipe")) {
+            float dx = e.at[2] - e.at[0], dy = e.at[3] - e.at[1];
+            e.at[0] = nx; e.at[1] = ny;
+            e.at[2] = Keymap.clamp(nx + dx, 0.02f, 0.98f);
+            e.at[3] = Keymap.clamp(ny + dy, 0.02f, 0.98f);
+        } else if (e.at.length >= 2) {
+            e.at[0] = nx; e.at[1] = ny;
+        }
+    }
+    private void commitEntry(Keymap.Entry n) {
+        map.all.removeIf(e -> e.meets(n) != 0);
+        map.all.add(n);
+        sel = n; selSub = -1; mode = MODE_NONE;
+        save();
+        updateHint(null);
+    }
+
+    private void onDown(float px, float py) {
+        x0 = px; y0 = py; moved = false;
+        float w = Math.max(1f, board.getWidth()), h = Math.max(1f, board.getHeight()), d = density();
+        if (mode == MODE_PLACE_KEY && pendingKey > 0) {
+            ghost = new Keymap.Entry("tap", new int[] { pendingKey }, px / w, py / h);
+            return;
+        }
+        // 1. Delete (x) button on any entry (top-most checked first)
+        for (int i = map.all.size() - 1; i >= 0; i--) {
+            Keymap.Entry e = map.all.get(i);
+            PointF del = delCenter(e, w, h, d);
+            if (Math.hypot(px - del.x, py - del.y) <= dp(14)) {
+                map.all.remove(i);
+                if (sel == e) { sel = null; selSub = -1; }
+                mode = MODE_NONE;
+                save(); updateHint(null);
+                return;
+            }
+        }
+        // 2. Resize handle on tap/swipe/stick
+        for (int i = map.all.size() - 1; i >= 0; i--) {
+            Keymap.Entry e = map.all.get(i);
+            if (e.is("key")) continue;
+            PointF rh = resizeCenter(e, w, h, d);
+            if (Math.hypot(px - rh.x, py - rh.y) <= dp(16)) {
+                sel = e; selSub = -1; mode = MODE_RESIZE;
+                origScale = e.is("stick") ? e.at[2] : e.scale;
+                updateHint(null);
+                return;
+            }
+        }
+        // 3. Swipe tip handle
+        for (int i = map.all.size() - 1; i >= 0; i--) {
+            Keymap.Entry e = map.all.get(i);
+            if (!e.is("swipe")) continue;
+            if (Math.hypot(px - e.at[2] * w, py - e.at[3] * h) <= dp(18)) {
+                sel = e; selSub = -1; mode = MODE_TIP;
+                updateHint(null);
+                return;
+            }
+        }
+        // 4. Control body (smallest hit wins if overlapping)
+        Keymap.Entry hit = null; int hitSub = -1; float bestW = Float.MAX_VALUE;
+        for (int i = map.all.size() - 1; i >= 0; i--) {
+            Keymap.Entry e = map.all.get(i);
+            RectF b = entryBox(e, map.all, w, h, d);
+            if (e.is("stick")) {
+                float cx = b.centerX(), cy = b.centerY(), r = b.width() / 2f;
+                float subR = Math.max(15f * d, Math.min(22f * d, r * 0.36f));
+                float[] dx = { 0, -r * 0.72f, 0, r * 0.72f }, dy = { -r * 0.72f, 0, r * 0.72f, 0 };
+                for (int k = 0; k < 4; k++) {
+                    if (Math.hypot(px - (cx + dx[k]), py - (cy + dy[k])) <= subR) {
+                        hit = e; hitSub = k; bestW = 0; break;
+                    }
+                }
+                if (hit == e) break;
+            }
+            if (b.contains(px, py) && b.width() < bestW) { hit = e; hitSub = -1; bestW = b.width(); }
+        }
+        if (hit != null) {
+            sel = hit; selSub = hitSub;
+            if (hit.is("key")) { mode = MODE_NONE; }
+            else {
+                mode = MODE_MOVE;
+                origX = hit.at[0]; origY = hit.at[1];
+                if (hit.is("swipe")) { origX2 = hit.at[2]; origY2 = hit.at[3]; }
+            }
+            updateHint(null);
+            return;
+        }
+        sel = null; selSub = -1; mode = MODE_NONE;
+        updateHint(null);
+    }
+
+    private void onMove(float px, float py) {
+        float w = Math.max(1f, board.getWidth()), h = Math.max(1f, board.getHeight()), d = density();
+        if (Math.hypot(px - x0, py - y0) > dp(6)) moved = true;
+        if (mode == MODE_PLACE_KEY && pendingKey > 0) {
+            boolean drag = Math.hypot(px - x0, py - y0) >= dp(14);
+            ghost = drag
+                ? new Keymap.Entry("swipe", new int[] { pendingKey }, x0 / w, y0 / h, px / w, py / h)
+                : new Keymap.Entry("tap", new int[] { pendingKey }, x0 / w, y0 / h);
+            return;
+        }
+        if (sel == null) return;
+        if (mode == MODE_MOVE && moved) {
+            float dx = (px - x0) / w, dy = (py - y0) / h;
+            sel.at[0] = Keymap.clamp(origX + dx, 0.02f, 0.98f);
+            sel.at[1] = Keymap.clamp(origY + dy, 0.02f, 0.98f);
+            if (sel.is("swipe")) {
+                sel.at[2] = Keymap.clamp(origX2 + dx, 0.02f, 0.98f);
+                sel.at[3] = Keymap.clamp(origY2 + dy, 0.02f, 0.98f);
+            }
+        } else if (mode == MODE_RESIZE) {
+            float cx = sel.at[0] * w, cy = sel.at[1] * h;
+            float dist = (float) Math.hypot(px - cx, py - cy);
+            if (sel.is("stick")) sel.at[2] = Keymap.clamp(dist / Math.min(w, h), Keymap.MIN_RADIUS, Keymap.MAX_RADIUS);
+            else sel.scale = Keymap.clamp(dist / (22f * d), Keymap.MIN_SCALE, Keymap.MAX_SCALE);
+        } else if (mode == MODE_TIP && sel.is("swipe")) {
+            sel.at[2] = Keymap.clamp(px / w, 0.02f, 0.98f);
+            sel.at[3] = Keymap.clamp(py / h, 0.02f, 0.98f);
+        }
+    }
+
+    private void onUp(boolean commit) {
+        if (mode == MODE_PLACE_KEY && ghost != null) {
+            Keymap.Entry g = ghost; ghost = null; mode = MODE_NONE; pendingKey = 0;
+            if (commit) commitEntry(g);
+            return;
+        }
+        if (commit && (mode == MODE_MOVE && moved || mode == MODE_RESIZE || mode == MODE_TIP)) save();
+        mode = MODE_NONE;
+        updateHint(null);
+    }
+
+    private void key(int k) {
+        if (k == KeyEvent.KEYCODE_BACK) {
+            if (sel != null || mode != MODE_NONE) { sel = null; selSub = -1; mode = MODE_NONE; pendingKey = 0; ghost = null; updateHint(null); board.invalidate(); }
+            else done();
+            return;
+        }
+        if (k == KeyEvent.KEYCODE_HOME) return;
+        if (mode == MODE_KEY_FROM) { pendingKey = k; mode = MODE_KEY_TO; updateHint(Keymap.name(k) + ": press target key."); return; }
+        if (mode == MODE_KEY_TO) {
+            if (!Keymap.pad(k) && k != pendingKey) commitEntry(new Keymap.Entry("key", new int[] { pendingKey, k }));
+            pendingKey = 0; mode = MODE_NONE; updateHint(null); board.invalidate();
+            return;
+        }
+        if (sel != null) {
+            if (sel.is("stick")) {
+                int idx = selSub >= 0 ? selSub : 0;
+                removeKeyConflict(k, sel);
+                sel.keys[idx] = k;
+                selSub = (idx + 1) % 4;
+            } else if (sel.is("key")) {
+                removeKeyConflict(k, sel);
+                sel.keys[0] = k;
+            } else {
+                removeKeyConflict(k, sel);
+                sel.keys[0] = k;
+            }
+            save(); updateHint(null); board.invalidate();
+            return;
+        }
+        pendingKey = k; mode = MODE_PLACE_KEY;
+        updateHint(Keymap.name(k) + ": click screen to place tap, or drag for swipe.");
+        board.invalidate();
+    }
+
+    private void removeKeyConflict(int k, Keymap.Entry keep) {
+        map.all.removeIf(e -> {
+            if (e == keep) return false;
+            for (int x : e.pressed()) if (x == k) return true;
+            return false;
+        });
+    }
+
+    private void updateHint(String custom) {
+        if (custom != null) { hint.setText(custom); return; }
+        if (sel != null) {
+            if (sel.is("stick") && selSub >= 0) hint.setText("WASD [" + STICK_DIRS[selSub] + " = " + Keymap.name(sel.keys[selSub]) + "]: press a key to change · Drag to move/scale");
+            else hint.setText("Selected [" + sel.name() + "]: press a key to change · Drag to move · Blue dot to scale · × to delete");
+        } else {
+            hint.setText("Drag +Tap / +WASD / +Swipe onto screen · Click to edit key · Drag to move/scale · × to delete");
+        }
+    }
+
+    private void save() { map.on = true; map.write(); }
     private void done() {
         now = null;
         w.removeView(all);
         Misc.Ime.away(false);
         Sys.host("keys");
+        syncHud();
     }
 
-    /** Every change is kept at once, because the app may end at any moment. Whoever changes a map wants it to count. */
-    private void save() { map.on = true; map.write(); }
-
-    // ---- what is asked, one thing after the other ----
-    private void begin() { step = KEY; say(map.all.isEmpty() ? tr("Press a key or a gamepad button.") : tr("Press a key or a gamepad button, or click a circle to delete it.")); }
-    private void say(String s) {
-        buttons.removeAllViews();
-        button(tr("Stick"), this::stick);
-        button(tr("Another key"), () -> { if (step == PLACE) other(key); else { step = FROM; say(tr("Press the key that is to be another one.")); } });
-        // what lies below the bar can be clicked when it is at the other edge
-        button("↕", () -> { FrameLayout.LayoutParams l = (FrameLayout.LayoutParams) bar.getLayoutParams(); l.gravity ^= Gravity.TOP ^ Gravity.BOTTOM; bar.setLayoutParams(l); });
-        button(tr("Done"), this::done);
-        hint.setText(s); board.invalidate();
-    }
-    private void ask(String s, String yes, Runnable r) {
-        step = ANSWER;
-        buttons.removeAllViews();
-        button(tr("Cancel"), this::begin);
-        button(yes, () -> { r.run(); begin(); });
-        hint.setText(s); board.invalidate();
-    }
-    private void button(String s, Runnable r) {
-        TextView t = new TextView(c);
-        t.setText(s); t.setTextSize(s.length() == 1 ? 20 : 14); t.setTextColor(Browse.BLUE); t.setTypeface(Typeface.create("sans-serif-medium", 0)); t.setPadding(dp(10), dp(10), dp(10), dp(10));
-        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1f1f57c3), null, new ColorDrawable(-1)));
-        t.setOnClickListener(v -> r.run());
-        buttons.addView(t);
-    }
-    private void key(int k) {
-        // Esc goes back one step, and is done if there is none
-        if (k == KeyEvent.KEYCODE_BACK) { if (step == KEY) done(); else begin(); return; }
-        if (step == KEY || step == PLACE) { key = k; step = PLACE; say(tr("{0}: click the place that it touches, or drag for a swipe.", Keymap.name(k))); }
-        else if (step == STICK) { four[turn++ % 4] = k; sticks(); }
-        else if (step == FROM) other(k);
-        else if (step == TO && !Keymap.pad(k) && k != key) add(new Keymap.Entry("key", new int[] { key, k }));
-    }
-    private void other(int k) { key = k; step = TO; say(tr("{0}: press the key that the app gets instead.", Keymap.name(k))); }
-    private void stick() {
-        boolean arrows = step == PLACE && key >= KeyEvent.KEYCODE_DPAD_UP && key <= KeyEvent.KEYCODE_DPAD_RIGHT;
-        four = arrows ? new int[] { KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT } : new int[] { KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_D };
-        if (step == PLACE && key >= 812 && key < 820) {
-            int up = key < 816 ? 812 : 816;
-            four = new int[] { up, up + 2, up + 1, up + 3 };
-        }
-        turn = 0; step = STICK; sticks();
-    }
-    private void sticks() { say(tr("{0}: click the center of the stick, or drag from there to its edge. For other keys, press the ones for up, left, down and right.", new Keymap.Entry("stick", four).name())); }
-    /** What a click or a drag says: a place, a swipe or a stick */
-    private Keymap.Entry made() {
-        float w = board.getWidth(), h = board.getHeight(), far = (float) Math.hypot(x - x0, y - y0);
-        boolean click = far < dp(12);
-        if (step == STICK) return new Keymap.Entry("stick", four.clone(), x0 / w, y0 / h, click ? 0.15f : far / Math.min(w, h));
-        return click ? new Keymap.Entry("tap", new int[] { key }, x0 / w, y0 / h) : new Keymap.Entry("swipe", new int[] { key }, x0 / w, y0 / h, x / w, y / h);
-    }
-    private void clicked() {
-        if (step == PLACE || step == STICK) { add(made()); return; }
-        if (step != KEY) return;
-        // what is small may lie within a big one, and of two at the same place one sees the last
-        Keymap.Entry hit = null;
-        for (Keymap.Entry e : map.all) if (box(e).contains(x0, y0) && (hit == null || box(e).width() <= box(hit).width())) hit = e;
-        if (hit == null) return;
-        Keymap.Entry e = hit;
-        ask(tr("Delete {0}?", e.name()), tr("Delete"), () -> { map.all.remove(e); save(); });
-    }
-    /** A key does one thing only. */
-    private void add(Keymap.Entry n) {
-        ArrayList<Keymap.Entry> old = new ArrayList<>();
-        for (Keymap.Entry e : map.all) if (e.meets(n) != 0) old.add(e);
-        Runnable r = () -> { map.all.removeAll(old); map.all.add(n); save(); };
-        if (old.isEmpty()) { r.run(); begin(); } else ask(tr("{0} is used already. Replace it?", Keymap.name(old.get(0).meets(n))), tr("Replace"), r);
-    }
-
-    // ---- what one sees of the map ----
-    /** Where an entry is. Keys that are other keys have no place: they stand at the left edge, one below the other. */
-    private RectF box(Keymap.Entry e) {
-        float w = board.getWidth(), h = board.getHeight(), r = dp(20);
+    // ---- shared geometry & drawing (editor + passive HUD) ----
+    private static RectF entryBox(Keymap.Entry e, List<Keymap.Entry> all, float w, float h, float d) {
+        float baseR = 22f * d;
         if (e.is("key")) {
-            int n = 0, rows = Math.max(1, (int) (h * 0.65f / dp(42)));
-            for (Keymap.Entry o : map.all) { if (o == e) break; if (o.is("key")) n++; }
-            float l = dp(8) + n / rows * dp(124), t = h * 0.3f + n % rows * dp(42);
-            return new RectF(l, t, l + dp(116), t + dp(34));
+            int n = 0, rows = Math.max(1, (int) (h * 0.65f / (42f * d)));
+            for (Keymap.Entry o : all) { if (o == e) break; if (o.is("key")) n++; }
+            float l = 8f * d + n / rows * 124f * d, t = h * 0.3f + n % rows * 42f * d;
+            return new RectF(l, t, l + 116f * d, t + 34f * d);
         }
-        if (e.is("stick")) r = Math.max(r, e.at[2] * Math.min(w, h));
+        float r = e.is("stick") ? Math.max(baseR, e.at[2] * Math.min(w, h)) : baseR * e.scale;
         return new RectF(e.at[0] * w - r, e.at[1] * h - r, e.at[0] * w + r, e.at[1] * h + r);
     }
-    private void show(Canvas g, Keymap.Entry e) {
-        RectF b = box(e);
-        float cx = b.centerX(), cy = b.centerY(), r = b.width() / 2;
-        if (e.is("key")) { shape(g, Browse.BLUE, () -> g.drawRoundRect(b, dp(17), dp(17), p)); word(g, cx, cy, e.name(), b.width() - dp(16)); return; }
+    private PointF delCenter(Keymap.Entry e, float w, float h, float d) {
+        RectF b = entryBox(e, map.all, w, h, d);
+        if (e.is("key")) return new PointF(b.right - 2f * d, b.top + 2f * d);
+        float r = b.width() / 2f;
+        return new PointF(b.centerX() + r * 0.72f, b.centerY() - r * 0.72f);
+    }
+    private PointF resizeCenter(Keymap.Entry e, float w, float h, float d) {
+        RectF b = entryBox(e, map.all, w, h, d);
+        float r = b.width() / 2f;
+        return new PointF(b.centerX() + r * 0.72f, b.centerY() + r * 0.72f);
+    }
+    private static void drawControl(Canvas g, Paint p, Keymap.Entry e, List<Keymap.Entry> all, float w, float h, float d, boolean editing, boolean selected, int sub) {
+        RectF b = entryBox(e, all, w, h, d);
+        if (e.is("key") && !editing) return;
+        float cx = b.centerX(), cy = b.centerY(), r = b.width() / 2f;
+        int fill = selected ? BG_SEL : BG_CTRL;
+        int stroke = selected ? BG_HANDLE : Color.WHITE;
+        if (e.is("key")) {
+            drawShape(g, p, fill, stroke, 2f * d, () -> g.drawRoundRect(b, 17f * d, 17f * d, p));
+            drawWord(g, p, cx, cy, e.name(), b.width() - 22f * d, 14f * d);
+            if (editing) drawDeleteBadge(g, p, b.right - 2f * d, b.top + 2f * d, d);
+            return;
+        }
         if (e.is("stick")) {
-            shape(g, 0x401f57c3, () -> g.drawCircle(cx, cy, r, p));
-            float[] dx = { 0, -r, 0, r }, dy = { -r, 0, r, 0 };
-            for (int i = 0; i < 4; i++) circle(g, cx + dx[i], cy + dy[i], Keymap.name(e.keys[i]));
+            drawShape(g, p, selected ? 0x551d4ed8 : 0x44182848, stroke, 2f * d, () -> g.drawCircle(cx, cy, r, p));
+            float subR = Math.max(13f * d, Math.min(20f * d, r * 0.34f));
+            float[] dx = { 0, -r * 0.72f, 0, r * 0.72f }, dy = { -r * 0.72f, 0, r * 0.72f, 0 };
+            for (int i = 0; i < 4; i++) {
+                boolean subSel = selected && sub == i;
+                final float sx = cx + dx[i], sy = cy + dy[i];
+                drawShape(g, p, subSel ? BG_HANDLE : fill, subSel ? Color.WHITE : stroke, 1.5f * d, () -> g.drawCircle(sx, sy, subR, p));
+                drawWord(g, p, sx, sy, Keymap.name(e.keys[i]), subR * 1.5f, subR * 0.85f);
+            }
+            if (editing) {
+                drawDeleteBadge(g, p, cx + r * 0.72f, cy - r * 0.72f, d);
+                drawResizeBadge(g, p, cx + r * 0.72f, cy + r * 0.72f, d);
+            }
             return;
         }
         if (e.is("swipe")) {
-            float ex = e.at[2] * board.getWidth(), ey = e.at[3] * board.getHeight(), a = dp(14), t = (float) Math.atan2(ey - cy, ex - cx);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(4)); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(-1);
+            float ex = e.at[2] * w, ey = e.at[3] * h, a = 12f * d, ang = (float) Math.atan2(ey - cy, ex - cx);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3f * d); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(stroke);
             g.drawLine(cx, cy, ex, ey, p);
-            for (float s : new float[] { 2.6f, -2.6f }) g.drawLine(ex, ey, ex + a * (float) Math.cos(t + s), ey + a * (float) Math.sin(t + s), p);
+            for (float s : new float[] { 2.6f, -2.6f }) g.drawLine(ex, ey, ex + a * (float) Math.cos(ang + s), ey + a * (float) Math.sin(ang + s), p);
+            if (editing) drawShape(g, p, BG_HANDLE, Color.WHITE, 1.5f * d, () -> g.drawCircle(ex, ey, 7f * d, p));
         }
-        circle(g, cx, cy, Keymap.name(e.keys[0]));
+        drawShape(g, p, fill, stroke, 2f * d, () -> g.drawCircle(cx, cy, r, p));
+        drawWord(g, p, cx, cy, Keymap.name(e.keys[0]), r * 1.5f, r * 0.72f);
+        if (editing) {
+            drawDeleteBadge(g, p, cx + r * 0.72f, cy - r * 0.72f, d);
+            drawResizeBadge(g, p, cx + r * 0.72f, cy + r * 0.72f, d);
+        }
     }
-    private void circle(Canvas g, float x, float y, String s) { shape(g, Browse.BLUE, () -> g.drawCircle(x, y, dp(20), p)); word(g, x, y, s, dp(32)); }
-    /** Filled, with a white edge */
-    private void shape(Canvas g, int color, Runnable r) {
-        p.setStyle(Paint.Style.FILL); p.setColor(color); r.run();
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(-1); r.run();
+    private static void drawDeleteBadge(Canvas g, Paint p, float x, float y, float d) {
+        float br = 9.5f * d;
+        drawShape(g, p, BG_RED, Color.WHITE, 1.5f * d, () -> g.drawCircle(x, y, br, p));
+        float k = 3.8f * d;
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2f * d); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(Color.WHITE);
+        g.drawLine(x - k, y - k, x + k, y + k, p);
+        g.drawLine(x + k, y - k, x - k, y + k, p);
     }
-    /** A name that is too long for its place gets smaller. (An arrow is small to begin with.) */
-    private void word(Canvas g, float x, float y, String s, float room) {
-        p.setStyle(Paint.Style.FILL); p.setTypeface(Typeface.create("sans-serif-medium", 0)); p.setTextAlign(Paint.Align.CENTER); p.setTextSize(dp(s.length() == 1 && s.charAt(0) > 0x2000 ? 26 : 16));
+    private static void drawResizeBadge(Canvas g, Paint p, float x, float y, float d) {
+        float br = 8.5f * d;
+        drawShape(g, p, BG_HANDLE, Color.WHITE, 1.5f * d, () -> g.drawCircle(x, y, br, p));
+        float k = 3.2f * d;
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.6f * d); p.setStrokeCap(Paint.Cap.ROUND); p.setColor(0xff0d1424);
+        g.drawLine(x - k, y - k, x + k, y + k, p);
+        g.drawLine(x + k, y + k - 2.6f * d, x + k, y + k, p);
+        g.drawLine(x + k - 2.6f * d, y + k, x + k, y + k, p);
+    }
+    private static void drawShape(Canvas g, Paint p, int fill, int stroke, float sw, Runnable r) {
+        p.setStyle(Paint.Style.FILL); p.setColor(fill); r.run();
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); p.setColor(stroke); r.run();
+    }
+    private static void drawWord(Canvas g, Paint p, float x, float y, String s, float room, float size) {
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTypeface(Typeface.create("sans-serif-medium", 0)); p.setTextAlign(Paint.Align.CENTER);
+        p.setTextSize(s.length() == 1 && s.charAt(0) > 0x2000 ? size * 1.25f : size);
         float n = p.measureText(s);
-        if (n > room) p.setTextSize(p.getTextSize() * room / n);
-        g.drawText(s, x, y - (p.ascent() + p.descent()) / 2, p);
+        if (n > room && n > 0) p.setTextSize(p.getTextSize() * room / n);
+        g.drawText(s, x, y - (p.ascent() + p.descent()) / 2f, p);
     }
 }

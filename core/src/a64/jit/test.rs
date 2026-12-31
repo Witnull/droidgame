@@ -629,6 +629,24 @@ fn round_and_round(hands: usize, often: u32) {
     crowd(false);
 }
 #[test]
+fn return_stack() {
+    let _g = start(false);
+    let mut l = Lab::new();
+    let mut w = vec![0xd503_201fu32; 32];
+    w[0..8].copy_from_slice(&[0xb400_00e0, 0xa9bf_7bfd, 0xaa00_03fd, 0xd100_0400, 0x97ff_fffc, 0x8b1d_0000, 0xa8c1_7bfd, 0xd65f_03c0]);
+    w[16..28].copy_from_slice(&[0xd280_0280, 0x97ff_ffef, 0xaa00_03e1, 0xd280_0140, 0xd63f_0040, 0x8b00_0021, 0x9400_0004, 0xd280_7ce0, 0x9100_1c20, HLT, 0x9100_13de, 0xd65f_03c0]);
+    let mut c = Cpu::default();
+    c.sp = l.base;
+    c.x[2] = l.at;
+    c.pc = l.at + 64;
+    check(&mut l, &c, &w, 100_000, "ras");
+    check(&mut l, &c, &w, 7, "ras slices");
+    jit().unwrap().forget(l.at, l.at + 128);
+    let mut b = c.clone();
+    let sb = loop { match run(&mut b, 100_000).0 { Stop::Budget => {} s => break s } };
+    assert_eq!((sb, b.x[0], b.x[1]), (Stop::Hle(0), 272, 265));
+}
+#[test]
 fn little_room() { round_and_round(1, 0); }
 #[test]
 fn little_room_and_warming_up() { round_and_round(1, 3); }

@@ -1240,3 +1240,84 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         m.rest(d).min(if close.is_some() { 20_000_000 } else { 1_000_000_000 })
     })
 }
+
+#[cfg(test)]
+mod roadmap_tests {
+    use super::*;
+    use tinydroid_core::gl::{self, api, tex::F};
+
+    fn gl_call(c: &mut gl::Context, name: &str, args: &[u64]) -> u64 {
+        let mut a = api::A::default();
+        for (i, &v) in args.iter().enumerate() { a.i[i] = v; }
+        api::call(c, api::find(name).unwrap(), &a)
+    }
+
+    #[test]
+    fn astc_software_gl() {
+        let mut c = gl::Context::new(3, None);
+        let ext_ptr = gl_call(&mut c, "glGetString", &[0x1f03]);
+        let exts = unsafe { std::ffi::CStr::from_ptr(ext_ptr as usize as *const i8) }.to_str().unwrap();
+        assert!(exts.contains("GL_KHR_texture_compression_astc_ldr"), "missing ASTC ext: {exts}");
+        let mut nfmt = 0i32;
+        gl_call(&mut c, "glGetIntegerv", &[0x86a2, &mut nfmt as *mut i32 as u64]);
+        assert_eq!(nfmt, 39);
+        let blk_a: [u8; 16] = [0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x12, 0x00, 0x34, 0x00, 0x56, 0x00, 0xff];
+        let blk_b: [u8; 16] = [0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xab, 0x00, 0xcd, 0x00, 0xef, 0x00, 0x80];
+        let mut tid = 0u32;
+        gl_call(&mut c, "glGenTextures", &[1, &mut tid as *mut u32 as u64]);
+        gl_call(&mut c, "glBindTexture", &[0x0de1, tid as u64]);
+        gl_call(&mut c, "glCompressedTexImage2D", &[0x0de1, 0, 0x93b0, 4, 4, 0, 16, blk_a.as_ptr() as u64]);
+        assert_eq!(c.err, 0);
+        let want_a = gl::astc::picture(0x93b0, 4, 4, &blk_a).unwrap();
+        let l = c.s().tex[&tid].level(0, 0).unwrap();
+        assert_eq!(l.f, F::Rgba8);
+        assert_eq!(&l.px[..want_a.len()], &want_a[..]);
+        let mut tid2 = 0u32;
+        gl_call(&mut c, "glGenTextures", &[1, &mut tid2 as *mut u32 as u64]);
+        gl_call(&mut c, "glBindTexture", &[0x0de1, tid2 as u64]);
+        gl_call(&mut c, "glTexStorage2D", &[0x0de1, 1, 0x93d0, 8, 4]);
+        assert_eq!(c.err, 0);
+        gl_call(&mut c, "glCompressedTexSubImage2D", &[0x0de1, 0, 4, 0, 4, 4, 0x93d0, 16, blk_b.as_ptr() as u64]);
+        assert_eq!(c.err, 0);
+        let want_b = gl::astc::picture(0x93d0, 4, 4, &blk_b).unwrap();
+        let l2 = c.s().tex[&tid2].level(0, 0).unwrap();
+        assert_eq!(l2.f, F::Srgba8);
+        assert_eq!(&l2.px[16..32], &want_b[..16]);
+        gl_call(&mut c, "glCompressedTexSubImage2D", &[0x0de1, 0, 1, 0, 4, 4, 0x93d0, 16, blk_b.as_ptr() as u64]);
+        assert_eq!(c.err, 0x0501);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn jit_return_stack_and_hands() {
+        use tinydroid_core::a64::{cpu::{Cpu, Stop}, jit};
+        assert!(jit::HANDS >= 16);
+        let _ = os::code::provide(4 << 20, false, 0);
+        #[cfg(windows)] os::code::catch();
+        #[cfg(unix)] os::code::catch(11);
+        let j = jit::jit().unwrap();
+        j.often = 0;
+        j.all = true;
+        j.flush();
+        let mut code = vec![0xd503_201fu32; 2048];
+        let at = ((code.as_ptr() as u64) + 4095) & !4095;
+        let off = ((at - code.as_ptr() as u64) / 4) as usize;
+        code[off..off + 8].copy_from_slice(&[0xb400_00e0, 0xa9bf_7bfd, 0xaa00_03fd, 0xd100_0400, 0x97ff_fffc, 0x8b1d_0000, 0xa8c1_7bfd, 0xd65f_03c0]);
+        code[off + 16..off + 28].copy_from_slice(&[0xd280_0280, 0x97ff_ffef, 0xaa00_03e1, 0xd280_0140, 0xd63f_0040, 0x8b00_0021, 0x9400_0004, 0xd280_7ce0, 0x9100_1c20, 0xd440_0000, 0x9100_13de, 0xd65f_03c0]);
+        let stack = vec![0u8; 4096];
+        let sp = ((stack.as_ptr() as u64) + 2048) & !15;
+        let mut base = Cpu::default();
+        base.sp = sp;
+        base.x[2] = at;
+        base.pc = at + 64;
+        let mut interp = base.clone();
+        assert_eq!(interp.interpret(100_000).0, Stop::Hle(0));
+        assert_eq!((interp.x[0], interp.x[1]), (272, 265));
+        for slices in [100_000u32, 7] {
+            jit::invalidate(at, 256);
+            let mut c = base.clone();
+            let s = loop { match jit::run(&mut c, slices).0 { Stop::Budget => {} s => break s } };
+            assert_eq!((s, c.x[0], c.x[1], c.sp), (Stop::Hle(0), interp.x[0], interp.x[1], interp.sp));
+        }
+    }
+}

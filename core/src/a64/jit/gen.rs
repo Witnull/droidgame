@@ -95,7 +95,7 @@ pub struct Gen {
     held: [Option<Held>; 4],
     // routines of this unit
     /// To store registers: which, and who calls it; to load all; to let the interpreter do one instruction, with the registers that it does not know about yet
-    r_st: Vec<((u64, u32), Vec<usize>)>, r_ld: Vec<usize>, r_slow: Vec<((u64, u32), Vec<usize>)>,
+    r_st: Vec<((u64, u32), Vec<usize>)>, r_ld: Vec<usize>, r_slow: Vec<((u64, u32), Vec<usize>)>, r_ret: Vec<(usize, usize)>,
     fix: Vec<(usize, usize)>, links: Vec<u32>,
     /// Jumps to where the interpreter does an instruction after all: from, its address, where it goes on, and what `Cpu` does not know about
     odd: Vec<(Vec<usize>, u64, usize, (u64, u32))>, fresh: usize,
@@ -117,7 +117,7 @@ fn point(i: u32) -> bool {
 }
 
 pub fn unit(entry: u64, look: &mut dyn Look, s: &Stubs, at: u64, cpuhas: (bool, bool, bool), careful: bool, all: bool, greedy: bool, many: bool) -> Option<Unit> {
-    let mut g = Gen { a: Asm::new(at, cpuhas.0, cpuhas.1), s: *s, careful, fma: cpuhas.2, many, lone: false, map: [NOH; 32], vmap: [NOH; 32], ins: vec![], bl: vec![], outs: vec![], traps: vec![], slow: vec![], lo: 0, pc: 0, i: 0, hot: 0, st: CLEAN, need: 0, keep: 0, dirty: (0, 0), at: 0, end: 0, skip: 0, done: vec![], out: !0, held: [None; 4], r_st: vec![], r_ld: vec![], r_slow: vec![], fix: vec![], links: vec![], odd: vec![], fresh: 0 };
+    let mut g = Gen { a: Asm::new(at, cpuhas.0, cpuhas.1), s: *s, careful, fma: cpuhas.2, many, lone: false, map: [NOH; 32], vmap: [NOH; 32], ins: vec![], bl: vec![], outs: vec![], traps: vec![], slow: vec![], lo: 0, pc: 0, i: 0, hot: 0, st: CLEAN, need: 0, keep: 0, dirty: (0, 0), at: 0, end: 0, skip: 0, done: vec![], out: !0, held: [None; 4], r_st: vec![], r_ld: vec![], r_slow: vec![], r_ret: vec![], fix: vec![], links: vec![], odd: vec![], fresh: 0 };
     g.a.temps = true;
     g.find(entry, look, all)?;
     g.flags(look);
@@ -409,6 +409,7 @@ impl Gen {
         }
         self.a.constants();
         for (j, k) in std::mem::take(&mut self.fix) { let d = (self.bl[k].lab as i64 - j as i64 - 4) as i32; self.a.b[j..j + 4].copy_from_slice(&d.to_le_bytes()); }
+        for (j, k) in std::mem::take(&mut self.r_ret) { let pc = self.bl[k].pc; let at = entries.iter().find(|e| e.0 == pc).unwrap().1 as i64; let d = (at - j as i64 - 4) as i32; self.a.b[j..j + 4].copy_from_slice(&d.to_le_bytes()); }
         let hi = self.bl.last().map_or(self.lo, |b| b.pc + b.n as u64 * 4);
         let blocks = self.bl.iter().filter(|b| b.canon).map(|b| (b.pc, b.lab as u32)).collect();
         Unit { lo: self.lo, hi, entries, outs: self.links, traps: self.traps, map: self.map, vmap: self.vmap, ins: self.ins.len() as u32, blocks, slow: self.slow, lone: self.lone, code: self.a.b }
@@ -501,23 +502,45 @@ impl Gen {
                 self.a.movi(h, next);
                 self.put(30, h);
                 self.dirty.0 |= self.gmask() & 1 << 30;
-                match t { Some(t) => { let x = Out { from: vec![], pc: t, how: MISS, dirty: self.dirty, fl: self.st.fl, saved: self.st.saved, need: self.need, hot: self.bl[k].w >= 16, bare: false }; self.leave(&x) } None => self.away() }
+                if let Some(rk) = self.bl.iter().position(|b| b.pc == next && b.entry) { self.ras_push(next, rk); }
+                match t { Some(t) => { let x = Out { from: vec![], pc: t, how: MISS, dirty: self.dirty, fl: self.st.fl, saved: self.st.saved, need: self.need, hot: self.bl[k].w >= 16, bare: false }; self.leave(&x) } None => self.away(false) }
             }
             K::Ind => {
-                let r = if i >> 10 & 63 != 0 && i >> 21 & 15 == 2 { 30 } else { rn(i) };
+                let ret = i >> 21 & 15 == 2;
+                let r = if i >> 10 & 63 != 0 && ret { 30 } else { rn(i) };
                 let h = self.src(r, RAX);
                 self.a.mov(true, RAX, h);
-                self.away();
+                self.away(ret);
             }
             K::Stop => { let x = Out { from: vec![], pc: self.pc, how: INTP, dirty: self.dirty, fl: self.st.fl, saved: self.st.saved, need: 15, hot: false, bare: false }; self.leave(&x); }
         }
     }
-    /// To the address in rax
-    fn away(&mut self) {
+    fn ras_push(&mut self, next: u64, rk: usize) {
+        if self.st.fl != Fl::Mem && !self.st.saved && self.need != 0 { self.a.mov(true, RDX, RAX); self.save(); self.a.mov(true, RAX, RDX); }
+        self.a.mov(true, RDX, cpu(offset_of!(Cpu, rasp)));
+        self.a.movi(RCX, next);
+        self.a.store(true, at(RDX, 0), RCX);
+        let p = self.a.lea_(RCX);
+        self.r_ret.push((p, rk));
+        self.a.store(true, at(RDX, 8), RCX);
+        self.a.alu8_ri(ADD, RDX, 16);
+        self.a.store(true, cpu(offset_of!(Cpu, rasp)), RDX);
+        self.st.fl = Fl::Mem;
+        self.st.saved = true;
+    }
+    fn away(&mut self, ret: bool) {
         if self.st.fl != Fl::Mem && !self.st.saved && self.need != 0 { self.a.mov(true, RDX, RAX); self.save(); self.a.mov(true, RAX, RDX); }
         self.store(self.dirty);
-        // where nobody has been often one jump for all is enough
-        if self.hot >= 8 { goal(&mut self.a, self.s.disp); } else { self.a.jmp(self.s.disp); }
+        if ret {
+            self.a.mov(true, RDX, cpu(offset_of!(Cpu, rasp)));
+            self.a.alu8_ri(SUB, RDX, 16);
+            self.a.alu(CMP, true, RAX, at(RDX, 0));
+            let miss = self.a.jcc8(NE);
+            self.a.store(true, cpu(offset_of!(Cpu, rasp)), RDX);
+            self.a.jmp_r(at(RDX, 8));
+            self.a.to8(miss);
+        }
+        if self.hot >= 8 { goal(&mut self.a, self.s.far); } else { self.a.jmp(self.s.disp); }
     }
 
     // ---- registers ----

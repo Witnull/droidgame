@@ -57,6 +57,9 @@ impl Notes<'_> {
 const REGS: usize = HOSTS.len() + VHOSTS.len();
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Stats { pub units: u64, pub ins: u64, pub bytes: u64, pub flushes: u64, pub gone: u64, pub trips: u64, pub looks: u64, pub ends: u64, pub stops: u64, pub links: u64, pub traps: u64, pub faults: u64, pub ns: u64, pub walked: u64, pub entries: u64, pub parts: u64, pub ago: u64 }
+#[repr(align(256))]
+#[derive(Clone, Copy)]
+struct Ras([[u64; 2]; 16]);
 pub struct Jit {
     s: Space, /* bytes that the host has for us */ all_of: usize,
     /// The next unit goes to `top`, and there is nothing from there to `free`. When the space is full it goes on from the start, where the oldest
@@ -67,6 +70,7 @@ pub struct Jit {
     tabs: [Tab; 2],
     /// The same for those that were looked for last, each at a place that its address says; for each thread of this computer that runs code
     near: Vec<[Vec<[u64; 2]>; 2]>,
+    ras: Vec<[Ras; 2]>,
     /// Tables that had become too small, for those who still look into them
     old: Vec<Vec<u64>>,
     /// How many places there are to count in, for each hand
@@ -181,7 +185,7 @@ unsafe fn count_of(t: *const AtomicU32, mask: usize, key: u64) -> u32 { let (k, 
 unsafe fn count_set(t: *const AtomicU32, mask: usize, key: u64, n: u32) { let (k, tag) = count_at(key, mask); for k in [k, k ^ 1] { let e = (*t.add(k)).load(Relaxed); if (e ^ tag) >> 16 == 0 && e & 0xffff != 0 { (*t.add(k)).store(if n == 0 { 0 } else { tag | n }, Relaxed); } } }
 // ---- several threads of this computer (crate::hands) ----
 /// So many may run translated code at the same time.
-pub const HANDS: usize = 10;
+pub const HANDS: usize = 16;
 /// Are there more than one? Then what belongs to all of them is behind `LOCK`, and threads of the program count on what an Arm promises them
 /// about memory that they share.
 #[inline(always)]
@@ -252,7 +256,7 @@ pub fn crowd(on: bool) {
     }
     ALL.many.store(on, SeqCst);
     // they begin with nothing the next time, and the first one goes on with what they have counted
-    if !on { for q in j.near[1..].iter_mut().flatten() { *q = vec![]; } for o in &OWN[1..] { j.hand_over(o); } }
+    if !on { for q in j.near[1..].iter_mut().flatten() { *q = vec![]; } for q in j.ras[1..].iter_mut().flatten() { q.0.fill([0, 0]); } for o in &OWN[1..] { j.hand_over(o); } }
 }
 #[cfg(test)]
 pub fn never() { EVER.store(false, SeqCst); }
@@ -280,7 +284,7 @@ pub fn has_aes() -> bool { std::arch::is_x86_feature_detected!("aes") && std::ar
 pub fn provide(s: Space, less: bool) {
     use std::arch::is_x86_feature_detected as f;
     let v3 = !less && f!("avx2") && f!("bmi1") && f!("bmi2") && f!("lzcnt");
-    let mut j = Box::new(Jit { s, all_of: s.len, top: 0, free: s.len, high: 0, st: Stubs::default(), tabs: [Tab::new(), Tab::new()], near: (0..HANDS).map(|_| [vec![], vec![]]).collect(), old: vec![], slots: COUNTS, regions: vec![], split: 0, turned: None, press: 0, notes: vec![], has: (v3, v3, v3 && f!("fma")), traps: s.traps, touched: 0, often: OFTEN, step: STEP, all: false, greedy: false, stats: Stats::default(), slow: Default::default(), odd: HashMap::new(), calm: None, more: false });
+    let mut j = Box::new(Jit { s, all_of: s.len, top: 0, free: s.len, high: 0, st: Stubs::default(), tabs: [Tab::new(), Tab::new()], near: (0..HANDS).map(|_| [vec![], vec![]]).collect(), ras: vec![[Ras([[0; 2]; 16]); 2]; HANDS], old: vec![], slots: COUNTS, regions: vec![], split: 0, turned: None, press: 0, notes: vec![], has: (v3, v3, v3 && f!("fma")), traps: s.traps, touched: 0, often: OFTEN, step: STEP, all: false, greedy: false, stats: Stats::default(), slow: Default::default(), odd: HashMap::new(), calm: None, more: false });
     j.stubs();
     if j.all_of > USUAL { j.room(unsafe { GAME }); }
     unsafe { J = Some(j); ON = 2; }
@@ -488,6 +492,7 @@ impl Jit {
         self.tabs = [Tab::new(), Tab::new()];
         self.publish();
         for q in self.near.iter_mut().flatten() { q.fill([0, self.st.far]); }
+        for q in self.ras.iter_mut().flatten() { q.0.fill([0, 0]); }
         self.old.clear();
         (self.s.drop)(FIXED, self.held().saturating_sub(FIXED), true);
         (self.top, self.free, self.high) = (FIXED, self.s.len, 0);
@@ -617,6 +622,7 @@ impl Jit {
         dead.sort_unstable();
         let is = |h: u32| { let k = dead.partition_point(|d| d.0 <= h); k > 0 && h - dead[k - 1].0 < dead[k - 1].1 };
         for q in self.near.iter_mut().flatten() { q.fill([0, self.st.far]); }
+        for q in self.ras.iter_mut().flatten() { q.0.fill([0, 0]); }
         self.old.clear();
         for t in self.tabs.iter_mut() { t.retain(|h| !is(h)); }
         self.publish();
@@ -813,6 +819,9 @@ pub fn run(c: &mut Cpu, n: u32) -> (Stop, u32) {
         c.mx0 = PLAIN;
         c.mx = if careful { mxcsr(c.fpcr) } else if j.traps { QUICK } else { PLAIN };
         c.flags_out();
+        let ras = j.ras[me][kind].0.as_ptr() as u64;
+        debug_assert_eq!(ras & 255, 0);
+        if c.rasp.wrapping_sub(ras) >= 256 { c.rasp = ras; }
         let (from, had) = (c.pc, c.left);
         let r = enter(c, to);
         // what the code says about its ways out is there as long as we are inside

@@ -39,6 +39,7 @@ pub struct Cpu {
     pub base: u64,
     /// the goals that were looked for last
     pub near: u64,
+    pub rasp: u64,
     /// how numbers are handled: in translated code, and everywhere else
     pub mx: u32,
     pub mx0: u32,
@@ -65,7 +66,7 @@ pub fn leaf(n: u16) -> Option<Leaf> { unsafe { let l = LEAVES; l.get(n as usize)
 pub static mut CLOCK: Option<&'static dyn Fn() -> u64> = None;
 /// The same since 1970
 pub static mut WALL: Option<&'static dyn Fn() -> u64> = None;
-impl Default for Cpu { fn default() -> Cpu { Cpu { x: [0; 32], sp: 0, pc: 0, v: [[0; 2]; 32], n: false, z: false, c: false, vf: false, tpidr: 0, fpcr: 0, fpsr: 0, excl: 0, seen: [0; 2], fence: 0, stop: None, now: 0, fetch: false, jf: 0, left: 0, tab: 0, mask: 0, base: 0, near: 0, mx: 0, mx0: 0, busy: 0, counts: 0, cmask: 0, careful: false, blocks: 0, halt: false, land: 0, site: 0 } } }
+impl Default for Cpu { fn default() -> Cpu { Cpu { x: [0; 32], sp: 0, pc: 0, v: [[0; 2]; 32], n: false, z: false, c: false, vf: false, tpidr: 0, fpcr: 0, fpsr: 0, excl: 0, seen: [0; 2], fence: 0, stop: None, now: 0, fetch: false, jf: 0, left: 0, tab: 0, mask: 0, base: 0, near: 0, rasp: 0, mx: 0, mx0: 0, busy: 0, counts: 0, cmask: 0, careful: false, blocks: 0, halt: false, land: 0, site: 0 } } }
 
 #[inline(always)] pub fn bits(i: u32, hi: u32, lo: u32) -> u32 { i >> lo & ((1u32 << (hi - lo + 1)) - 1) }
 #[inline(always)] pub fn rd(i: u32) -> usize { (i & 31) as usize }

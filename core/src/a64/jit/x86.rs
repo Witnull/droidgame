@@ -188,6 +188,7 @@ impl Asm {
     }
     /// A byte in memory and a constant
     pub fn alu8_i(&mut self, op: u8, m: Mem, v: u8) { self.enc(0, 0, 0x80, false, op, M(m), 1, false); self.u8(v); }
+    pub fn alu8_ri(&mut self, op: u8, d: u8, v: u8) { self.enc(0, 0, 0x80, false, op, R(d), 1, d > 3); self.u8(v); }
     /// A byte of a register and one somewhere else
     pub fn alu8(&mut self, op: u8, d: u8, s: impl Into<Rm>) { self.enc(0, 0, op << 3 | 2, false, d, s.into(), 0, true); }
     pub fn test(&mut self, w: bool, a: u8, b: u8) { let was = self.now(); self.enc(0, 0, 0x85, w, b, R(a), 0, false); self.since(was, 0xff); }

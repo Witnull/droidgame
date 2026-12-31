@@ -56,8 +56,15 @@ pub fn claim(o: &mut Opt, turn: bool, free: bool) {
     #[cfg(unix)]
     if let Claim::Unknown(e) = &c { eprintln!("This folder can't be locked, so don't open it twice: {e}"); return; }
     if let Claim::Taken = c { c = within(Duration::from_secs(1)); }
-    // what one process tells the next one means nothing when somebody else says it
-    if let Claim::New | Claim::Heir = c { (o.age, o.fds, o.afds) = (0., None, None); #[cfg(windows)] { (o.from, o.died, o.rose) = (0, None, None); } return; }
+    if let Claim::New | Claim::Heir = c {
+        (o.age, o.fds, o.afds) = (0., None, None);
+        #[cfg(windows)]
+        {
+            if !o.swap { o.from = 0; }
+            (o.died, o.rose) = (None, None);
+        }
+        return;
+    }
     // in English where it goes to a terminal or a log
     let why = |tr: fn(&'static str) -> &'static str| match &c {
         Claim::Unknown(e) => lang::fill(tr("Tinydroid can't make sure that it is the only one on this computer: {0}"), &[e]),

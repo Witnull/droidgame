@@ -64,9 +64,10 @@ pub fn list() -> Value {
     let (s, n) = (|d: &str| json!({ "type": "string", "description": d }), |d: &str| json!({ "type": "integer", "description": d }));
     json!([
         tool("list_devices", "All devices: whether they run, their ports, memory and settings; and the templates", &[], json!({})),
-        tool("create_devices", "Make new devices, as many as wanted, empty or from a template. They are off until start_devices", &[], json!({ "count": n("How many (1)"), "prefix": s("They are called prefix-1, prefix-2 ... (droid)"), "template": s("Name of a template"), "settings": { "type": "object", "description": "size (720x1280), dpi, locale (en-US), proxy (http://user:password@host:port), network (true), restart (start again after a crash), graphics (auto, gpu, cpu), fps, memory (MB), note" } })),
+        tool("create_devices", "Make new devices, as many as wanted, empty or from a template. They are off until start_devices", &[], json!({ "count": n("How many (1)"), "prefix": s("They are called prefix-1, prefix-2 ... (droid)"), "template": s("Name of a template"), "settings": { "type": "object", "description": "size (720x1280), dpi, locale (en-US), proxy (http://user:password@host:port), network (true), restart (start again after a crash), graphics (auto, gpu, cpu), fps, memory (MB), game (auto, on, off), force_landscape (bool), keymap (moba, racing, rpg), mode (web, native), note" } })),
         tool("configure_devices", "Change settings. They count from the next start", &["devices", "settings"], json!({ "devices": many, "settings": { "type": "object", "description": "As in create_devices; null takes one away" } })),
-        tool("start_devices", "Start devices", &["devices"], json!({ "devices": many })),
+        tool("start_devices", "Start devices in browser wall (web) or native desktop window (native)", &["devices"], json!({ "devices": many, "mode": s("Optional launch mode: web or native") })),
+        tool("change_home", "Move all session data to a new folder (smart migration), or reset to portable default when path is empty", &[], json!({ "path": s("Target folder path, or empty for portable default") })),
         tool("stop_devices", "Stop devices", &["devices"], json!({ "devices": many })),
         tool("delete_devices", "Delete devices with all their data, for good", &["devices"], json!({ "devices": many })),
         tool("clone_device", "Copies of a device with its apps and data", &["device"], json!({ "device": one, "count": n("How many (1)"), "prefix": s("Name of the copies (that of the device)") })),
@@ -105,7 +106,8 @@ pub fn call(h: &Home, name: &str, a: &Value) -> R<Value> {
         "list_devices" => Ok(text(serde_json::to_string_pretty(&h.state()).unwrap())),
         "create_devices" => Ok(text(h.create(count, a["prefix"].as_str().unwrap_or("droid"), a["template"].as_str(), &a["settings"])?.join("\n"))),
         "configure_devices" => told(each(&many()?, |n| h.configure(n, &a["settings"]).map(done))),
-        "start_devices" => told(each(&many()?, |n| h.start(n).map(|_| "runs".into()))),
+        "start_devices" => { let mode = a["mode"].as_str().filter(|m| !m.is_empty()); told(each(&many()?, |n| h.start_mode(n, mode).map(|_| "runs".into()))) }
+        "change_home" => { let p = a["path"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(Path::new); let to = h.migrate(p)?; Ok(text(format!("Moved data to {}", to.display()))) }
         "stop_devices" => told(each(&many()?, |n| h.stop(n).map(|_| "is off".into()))),
         "delete_devices" => told(each(&many()?, |n| h.delete(n).map(|_| "deleted".into()))),
         "clone_device" => Ok(text(h.clone(s("device")?, count, a["prefix"].as_str().filter(|p| !p.is_empty()))?.join("\n"))),

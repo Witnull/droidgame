@@ -2,7 +2,7 @@ use super::api::*;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-pub const ICONS: [&str; 15] = [
+pub const ICONS: [&str; 16] = [
     include_str!("../../../assets/icons/arrow-left.svg"),
     include_str!("../../../assets/icons/circle.svg"),
     include_str!("../../../assets/icons/chevron-right.svg"),
@@ -18,6 +18,7 @@ pub const ICONS: [&str; 15] = [
     include_str!("../../../assets/icons/volume-x.svg"),
     include_str!("../../../assets/icons/wifi-off.svg"),
     include_str!("../../../assets/icons/minimize-2.svg"),
+    include_str!("../../../assets/icons/layers.svg"),
 ];
 
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {

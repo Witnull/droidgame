@@ -286,13 +286,25 @@ pub fn mk(vm: &mut Vm, c: ClassId, desc: &str, args: &[u32]) -> NRes {
 
 /// Mode for games: smooth pictures are what counts, however much memory that takes. Everything that saves memory rests
 /// (machine.rs, cold.rs), translated code gets more room, and drawing gets all the processors there are.
+pub fn ram_profile(vm: &Vm, on: bool) -> (u32, u32, u32) {
+    let custom = prop(vm, "tinydroid.ram").and_then(|v| v.parse::<u32>().ok()).filter(|&n| n >= 64);
+    match custom {
+        Some(r) => {
+            let heap = (r / 4).clamp(128, 2048);
+            (r, heap, (heap / 2).clamp(64, 1024))
+        }
+        None if on => (4096, 1024, 512),
+        None => (512, 256, 128),
+    }
+}
 pub fn game(vm: &mut Vm, on: bool) {
     if vm.ext.fw.game == on { return; }
     vm.ext.fw.game = on;
-    vm.ext.fw.ram_mb = if on { 4096 } else { 512 };
-    // the collector comes less often: it costs as much as there is that lives, not as there is garbage
+    let (ram, heap, growth) = ram_profile(vm, on);
+    vm.ext.fw.ram_mb = ram;
     if !vm.heap.check { vm.heap.young_limit = if on { 16 << 20 } else { 3 << 20 }; }
-    for (k, v) in [("ro.config.low_ram", if on { "false" } else { "true" }), ("dalvik.vm.heapsize", if on { "1024m" } else { "256m" }), ("dalvik.vm.heapgrowthlimit", if on { "512m" } else { "128m" })] { set_prop(vm, k, v); }
+    let (hs, gl) = (format!("{heap}m"), format!("{growth}m"));
+    for (k, v) in [("ro.config.low_ram", if ram >= 1024 { "false" } else { "true" }), ("dalvik.vm.heapsize", hs.as_str()), ("dalvik.vm.heapgrowthlimit", gl.as_str())] { set_prop(vm, k, v); }
     #[cfg(target_arch = "x86_64")]
     crate::a64::jit::game(on);
     crate::gl::pool::game(on);

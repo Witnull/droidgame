@@ -86,7 +86,7 @@ fn install(h: &Home, a: &Asked, r: &mut BufReader<TcpStream>) -> Result<Value, S
     if name.is_empty() || name.starts_with('.') || name.contains(':') { return Err("the file has no name".into()); }
     let to = h.pick(a.get("devices"))?;
     if to.is_empty() { return Err("no device is chosen".into()); }
-    let dir = h.dir.join("uploads").join(format!("{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
+    let dir = h.dir().join("uploads").join(format!("{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let done = (|| {
         let f = dir.join(&name);
@@ -116,7 +116,7 @@ pub fn run(h: Home, port: u16, show: bool) -> Result<(), String> {
     let l = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| format!("port {port}: {e}. Is Manydroid open already? Another port: manydroid ui --port {}", port.saturating_add(1)))?;
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let url = format!("http://localhost:{port}/");
-    println!("Manydroid: {url}\nMCP: {url}mcp\nDevices are in {}. They go on when this ends.", h.dir.display());
+    println!("Manydroid: {url}\nMCP: {url}mcp\nDevices are in {}. They go on when this ends.", h.dir().display());
     if show { crate::os::browse(&url); }
     let h = Arc::new(h);
     let w = h.clone();

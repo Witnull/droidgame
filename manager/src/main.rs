@@ -14,8 +14,9 @@ const HELP: &str = "manydroid: many small Androids on one computer
   manydroid                              the page in the browser (also: ui --port 9100 --no-browser)
   manydroid list                         all devices
   manydroid new 10 [--name test] [--from TEMPLATE] [size=720x1280 proxy=http://... ...]
-  manydroid start|stop|delete WHO        delete asks first; --yes doesn't
-  manydroid set WHO key=value ...        size, dpi, locale, proxy, network, restart, graphics, fps, memory, note
+  manydroid start|stop|delete WHO        start takes --native or --web; delete asks first (--yes skips)
+  manydroid set WHO key=value ...        size, dpi, locale, proxy, network, restart, graphics, fps, memory, game, force_landscape, keymap, mode, note
+  manydroid home [DIR | --reset]         show or migrate the shared session data folder
   manydroid clone DEVICE [5] [--name copy]
   manydroid template DEVICE NAME         keep it as a template
   manydroid templates [delete NAME]
@@ -41,10 +42,11 @@ fn list(h: &Home) {
     let l = s["devices"].as_array().unwrap();
     if l.is_empty() { println!("There are no devices yet. Make some: manydroid new 5"); return; }
     let wide = l.iter().map(|d| d["name"].as_str().unwrap_or("").len()).max().unwrap_or(0).max(6);
-    println!("{:wide$}  {:8}  {:>7}  {:24}  adb", "name", "state", "memory", "screen");
+    println!("{:wide$}  {:14}  {:>7}  {:24}  adb", "name", "state", "memory", "screen");
     for d in l {
         let on = d["running"] == json!(true);
-        println!("{:wide$}  {:8}  {:>7}  {:24}  {}", d["name"].as_str().unwrap_or(""), if on { "runs" } else if d["crashed"] == json!(true) { "fell over" } else { "off" }, d["ram"].as_u64().map_or("".into(), |r| format!("{} MB", r >> 20)), if on { format!("http://localhost:{}/", d["screen"]) } else { "".into() }, if on { format!("localhost:{}", d["adb"]) } else { "".into() });
+        let mode = d["mode"].as_str().unwrap_or("web");
+        println!("{:wide$}  {:14}  {:>7}  {:24}  {}", d["name"].as_str().unwrap_or(""), if on { format!("runs ({mode})") } else if d["crashed"] == json!(true) { "fell over".into() } else { "off".into() }, d["ram"].as_u64().map_or("".into(), |r| format!("{} MB", r >> 20)), if on && mode != "native" { format!("http://localhost:{}/", d["screen"]) } else if on { "native window".into() } else { "".into() }, if on { format!("localhost:{}", d["adb"]) } else { "".into() });
     }
 }
 fn run() -> R<()> {
@@ -61,7 +63,12 @@ fn run() -> R<()> {
         "mcp" => { for l in std::io::stdin().lock().lines() { let l = l.map_err(|e| e.to_string())?; if l.trim().is_empty() { continue; } let v = match serde_json::from_str(&l) { Ok(m) => tools::mcp(&h, &m), Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": e.to_string() } })) }; if let Some(v) = v { println!("{v}"); let _ = std::io::stdout().flush(); } } Ok(()) }
         "list" | "ls" => { list(&h); Ok(()) }
         "new" => { let (name, from) = (option(&mut a, "--name")?, option(&mut a, "--from")?); let count = a.first().and_then(|n| n.parse::<u64>().ok()); if count.is_some() { a.remove(0); } call("create_devices", json!({ "count": count.unwrap_or(1), "prefix": name.as_deref().unwrap_or(from.as_deref().unwrap_or("droid")), "template": from, "settings": settings(&a)? })) }
-        "start" | "stop" => call(if what == "start" { "start_devices" } else { "stop_devices" }, json!({ "devices": need(&a, 0, "Which device")? })),
+        "start" => { let mode = if flag(&mut a, "--native") { Some("native") } else if flag(&mut a, "--web") { Some("web") } else { None }; call("start_devices", json!({ "devices": need(&a, 0, "Which device")?, "mode": mode })) }
+        "stop" => call("stop_devices", json!({ "devices": need(&a, 0, "Which device")? })),
+        "home" => {
+            if flag(&mut a, "--reset") { return call("change_home", json!({ "path": "" })); }
+            match a.first() { Some(p) => call("change_home", json!({ "path": p })), None => { println!("{}", h.dir().display()); Ok(()) } }
+        }
         "delete" => {
             let yes = flag(&mut a, "--yes");
             let l = h.pick(&need(&a, 0, "Which device")?)?;

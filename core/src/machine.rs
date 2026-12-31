@@ -342,6 +342,10 @@ impl Machine {
             for (k, v) in [("gsm.sim.state", "READY"), ("gsm.sim.operator.iso-country", &c.sim), ("gsm.operator.iso-country", &c.sim), ("gsm.sim.operator.numeric", &n), ("gsm.operator.numeric", &n), ("gsm.sim.operator.alpha", "Tinydroid"), ("gsm.operator.alpha", "Tinydroid")] { crate::fw::os::set_prop(&mut vm, k, v); }
         }
         for (k, v) in &c.props { if k == "tinydroid.zone" { let z = crate::zone::name(&mut vm, v, &region); crate::fw::os::set_prop(&mut vm, k, &z); } else { crate::fw::os::set_prop(&mut vm, k, v); } }
+        let (ram, heap, growth) = crate::fw::os::ram_profile(&vm, false);
+        vm.ext.fw.ram_mb = ram;
+        let (hs, gl) = (format!("{heap}m"), format!("{growth}m"));
+        for (k, v) in [("ro.config.low_ram", if ram >= 1024 { "false" } else { "true" }), ("dalvik.vm.heapsize", hs.as_str()), ("dalvik.vm.heapgrowthlimit", gl.as_str())] { crate::fw::os::set_prop(&mut vm, k, v); }
         vm.start()?;
         vm.start_daemons()?;
         Ok(Machine { vm, went: 0, pull: false, keep: Keeper { budget: c.budget_mb as u64 * 1024, ..Default::default() }, _only: only })

@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
-pub enum Ask { Install(String), Say(String), Link(String), Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Mute, Shot, Update, Close }
+pub enum Ask { Install(String), Say(String), Link(String), Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Mute, Shot, Update, SwitchSession(String, bool), NewSession, OpenManager, ChangeHome, Close }
 enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, side: i32, client: (i32, i32), at: Rect,
     input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
     whole: bool, need: Option<Instant>, came: Option<Instant>, alone: Option<Instant>, parts: carry::Parts, again: Rect,
     when: i64, about: bool,
-    net: bool, muted: bool, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, fps: u32, shown: bool, old: H, font: H, leaving: bool, modal: bool, busy: bool,
+    net: bool, muted: bool, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, session: String, fps: u32, shown: bool, old: H, font: H, leaving: bool, modal: bool, busy: bool,
     turn: Option<*mut dyn FnMut() -> u64>, helper: H, first: Option<Instant>, drawn: bool, next: H,
     place: Rect,
     big: bool, wish: bool, up: bool, back: Rect,
@@ -28,7 +28,7 @@ struct State {
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 30, side: 36, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
-    net: true, muted: false, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
+    net: true, muted: false, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
     big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
 };
 #[allow(static_mut_refs)]
@@ -323,7 +323,7 @@ pub fn show(all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool) {
     if t.shown && (t.whole || fits()) { carry::go(job(Some(parts)), t.when); }
 }
 const BOTTOM: i32 = 2;
-const SIDE_BTNS: i32 = 9;
+const SIDE_BTNS: i32 = 10;
 const RATES: [u32; 5] = [0, 30, 60, 90, 120];
 pub fn button_center(c: Rect, i: i32) -> (i32, i32) {
     let d = dpi();
@@ -346,7 +346,7 @@ fn btn_rect_for(client: (i32, i32), bar: i32, side: i32, anim: f32, collapsed: b
         return if si == 0 { Rect { l: sl + 1, t: 4, r: client.0, b: bt.min(bar * 2) } } else { Rect::default() };
     }
     let bh = (side.min(bt / SIDE_BTNS.max(1))).max(24);
-    let gap = if si >= 6 { 8 } else if si >= 1 { 4 } else { 0 };
+    let gap = if si >= 7 { 8 } else if si >= 1 { 4 } else { 0 };
     let top = si * bh + gap;
     Rect { l: sl + 1, t: top, r: client.0, b: (top + bh).min(bt) }
 }
@@ -364,14 +364,15 @@ fn tip_text(i: i32, t: &State) -> String {
         0 => tr!("Back").into(),
         1 => tr!("Home").into(),
         2 => if t.collapsed { "Show tools" } else { "Hide tools" }.into(),
-        3 => tr!("Open APK").into(),
-        4 => "Keymap".into(),
-        5 => tr!("Rotate screen").into(),
-        6 => if t.muted { "Unmute" } else { "Mute" }.into(),
-        7 => "Screenshot".into(),
-        8 => if t.net { tr!("Network on") } else { tr!("Network off") }.into(),
-        9 => if t.fps == 0 { tr!("Dynamic FPS").to_string() } else { format!("{} FPS", t.fps) },
-        10 => if t.big { tr!("Window") } else { tr!("Full screen") }.into(),
+        3 => if t.session.is_empty() { "Sessions".into() } else { format!("Session: {}", t.session) },
+        4 => tr!("Open APK").into(),
+        5 => "Keymap".into(),
+        6 => tr!("Rotate screen").into(),
+        7 => if t.muted { "Unmute" } else { "Mute" }.into(),
+        8 => "Screenshot".into(),
+        9 => if t.net { tr!("Network on") } else { tr!("Network off") }.into(),
+        10 => if t.fps == 0 { tr!("Dynamic FPS").to_string() } else { format!("{} FPS", t.fps) },
+        11 => if t.big { tr!("Window") } else { tr!("Full screen") }.into(),
         _ => String::new(),
     }
 }
@@ -380,11 +381,18 @@ unsafe fn draw_icon(dc: H, id: i32, r: Rect, col: u32, bg: u32, t: &State) {
     let cy = (r.t + r.b) / 2;
     let sz = ((r.r - r.l).min(r.b - r.t) * 56 / 100).clamp(14, 24);
     let idx = match id {
-        2 if t.collapsed => 11,
-        6 if t.muted => 12,
-        8 if !t.net => 13,
-        10 if t.big => 14,
-        0..=10 => id as usize,
+        0 => 0,
+        1 => 1,
+        2 => if t.collapsed { 11 } else { 2 },
+        3 => 15,
+        4 => 3,
+        5 => 4,
+        6 => 5,
+        7 => if t.muted { 12 } else { 6 },
+        8 => 7,
+        9 => if !t.net { 13 } else { 8 },
+        10 => 9,
+        11 => if t.big { 14 } else { 10 },
         _ => return,
     };
     super::svg::draw(dc, idx, cx, cy, sz, col, bg);
@@ -404,9 +412,9 @@ unsafe fn draw_bar(dc: H) {
         FillRect(dc, &Rect { l: sl, t: 0, r: sl + 1, b: bt }, sep);
         if !t.collapsed && t.side_anim > 0.5 {
             let r1 = btn_rect(BOTTOM);
-            let r6 = btn_rect(BOTTOM + 6);
+            let r7 = btn_rect(BOTTOM + 7);
             if r1.b > 0 { FillRect(dc, &Rect { l: sl + 6, t: r1.b + 1, r: t.client.0 - 6, b: r1.b + 2 }, sep); }
-            if r6.t > 4 { FillRect(dc, &Rect { l: sl + 6, t: r6.t - 3, r: t.client.0 - 6, b: r6.t - 2 }, sep); }
+            if r7.t > 4 { FillRect(dc, &Rect { l: sl + 6, t: r7.t - 3, r: t.client.0 - 6, b: r7.t - 2 }, sep); }
         }
     }
     for i in 0..(BOTTOM + SIDE_BTNS) {
@@ -421,7 +429,7 @@ unsafe fn draw_bar(dc: H) {
             SelectObject(dc, old_b);
             SelectObject(dc, old_p);
         }
-        let col = if (i == 8 && !t.net) || (i == 6 && t.muted) { DIM } else { LIGHT };
+        let col = if (i == 9 && !t.net) || (i == 7 && t.muted) { DIM } else { LIGHT };
         draw_icon(dc, i, r, col, bg, t);
     }
     if bt < t.client.1 && t.hover >= 0 {
@@ -465,12 +473,93 @@ unsafe fn choose() {
     let upd_lbl = match &t.update_sha { Some(s) => format!("Install update ({s})"), None => "Check for updates".into() };
     more(0, 16, &upd_lbl);
     for (id, x, key) in [(10, tr!("Rotate screen"), "Ctrl+R"), (11, tr!("Show FPS"), "F10"), (12, if t.big { tr!("Exit full screen") } else { tr!("Full screen") }, "F11"), (13, "Volume Up", ""), (14, "Volume Down", "")] { let lbl = if key.is_empty() { x.to_string() } else { format!("{x}\t{key}") }; more(0, id, &lbl); }
-    let r = btn_rect(9);
+    let r = btn_rect(10);
     let mut p = Point { x: r.l - 4, y: r.t.max(8) };
     ClientToScreen(t.wnd, &mut p);
     let i = TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0);
     DestroyMenu(m);
     match i { 1..=5 => t.asks.push(Ask::Fps(RATES[i as usize - 1])), 10 => t.asks.push(Ask::Turn), 11 => t.asks.push(Ask::Meter), 12 => toggle(), 13 => key(24), 14 => key(25), 15 => { t.anim = !t.anim; t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(t.wnd, std::ptr::null(), 0); } 16 => t.asks.push(Ask::Update), 20..=22 => t.asks.push(Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
+}
+unsafe fn sessions_menu() {
+    let t = s();
+    let m = CreatePopupMenu();
+    if m == 0 { return; }
+    let home = crate::session::home_dir();
+    let entries = crate::session::list_in(&home);
+    let sub = CreatePopupMenu();
+    for (idx, e) in entries.iter().take(200).enumerate() {
+        let active = e.name == t.session;
+        let tag = match &e.running {
+            Some(r) if !active => format!("  [{}]", r.mode),
+            _ => String::new(),
+        };
+        let lbl = format!("{}{}", e.name, tag);
+        AppendMenuW(m, if active { 8 } else { 0 }, 100 + idx, wide(&lbl).as_ptr());
+        if sub != 0 && !active {
+            AppendMenuW(sub, 0, 500 + idx, wide(&lbl).as_ptr());
+        }
+    }
+    if entries.is_empty() {
+        AppendMenuW(m, 1, 0, wide("No sessions").as_ptr());
+    }
+    AppendMenuW(m, 0x800, 0, wide("").as_ptr());
+    if sub != 0 && entries.len() > 1 {
+        AppendMenuW(m, 0x10, sub as usize, wide("Open in new window").as_ptr());
+    } else if sub != 0 {
+        DestroyMenu(sub);
+    }
+    AppendMenuW(m, 0, 20, wide("New session").as_ptr());
+    AppendMenuW(m, 0, 21, wide("Open Manydroid Manager").as_ptr());
+    AppendMenuW(m, 0, 22, wide("Change data folder...").as_ptr());
+    let r = btn_rect(3);
+    let mut p = Point { x: r.l - 4, y: r.t.max(8) };
+    ClientToScreen(t.wnd, &mut p);
+    let i = TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0);
+    DestroyMenu(m);
+    match i {
+        20 => t.asks.push(Ask::NewSession),
+        21 => t.asks.push(Ask::OpenManager),
+        22 => t.asks.push(Ask::ChangeHome),
+        100..=299 => if let Some(e) = entries.get((i - 100) as usize) { t.asks.push(Ask::SwitchSession(e.name.clone(), false)); }
+        500..=699 => if let Some(e) = entries.get((i - 500) as usize) { t.asks.push(Ask::SwitchSession(e.name.clone(), true)); }
+        _ => {}
+    }
+}
+pub fn session_name(name: &str) { s().session = name.into(); }
+pub fn focus_folder(data: &str) -> bool {
+    let d = std::path::absolute(data).map_or_else(|_| data.to_string(), |p| p.to_string_lossy().into_owned());
+    let mark = d.trim_end_matches(['\\', '/']).to_lowercase().replace('/', "\\").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let cls = wide(&format!("Manydroid-{mark:016x}"));
+    unsafe {
+        let w = FindWindowExW(0, 0, cls.as_ptr(), std::ptr::null());
+        if w == 0 { return false; }
+        if IsIconic(w) != 0 { ShowWindow(w, 9); }
+        SetForegroundWindow(w);
+        true
+    }
+}
+#[repr(C)]
+struct BrowseInfo { owner: H, root: usize, display: *mut u16, title: *const u16, flags: u32, cb: usize, lparam: isize, img: i32 }
+pub fn pick_folder(title: &str) -> Option<String> {
+    let browse = far("shell32.dll", c"SHBrowseForFolderW");
+    let path_fn = far("shell32.dll", c"SHGetPathFromIDListW");
+    if browse == 0 || path_fn == 0 { return None; }
+    let browse: unsafe extern "system" fn(*mut BrowseInfo) -> usize = unsafe { std::mem::transmute(browse) };
+    let path_fn: unsafe extern "system" fn(usize, *mut u16) -> i32 = unsafe { std::mem::transmute(path_fn) };
+    let free = far("ole32.dll", c"CoTaskMemFree");
+    let co_init = far("ole32.dll", c"CoInitializeEx");
+    super::resting(|| unsafe {
+        if co_init != 0 { let f: unsafe extern "system" fn(usize, u32) -> i32 = std::mem::transmute(co_init); f(0, 2); }
+        let mut disp = [0u16; 260];
+        let wt = wide(title);
+        let mut bi = BrowseInfo { owner: s().wnd, root: 0, display: disp.as_mut_ptr(), title: wt.as_ptr(), flags: 0x41, cb: 0, lparam: 0, img: 0 };
+        let pidl = browse(&mut bi);
+        if pidl == 0 { return None; }
+        let mut out = [0u16; 32768];
+        let ok = path_fn(pidl, out.as_mut_ptr()) != 0;
+        if free != 0 { let f: unsafe extern "system" fn(usize) = std::mem::transmute(free); f(pidl); }
+        ok.then(|| String::from_utf16_lossy(&out[..out.iter().position(|c| *c == 0).unwrap_or(0)]))
+    })
 }
 pub fn update_ready(sha: Option<String>) { s().update_sha = sha; }
 pub fn muted(on: bool) { let t = s(); if t.muted != on { t.muted = on; if t.shown { bar_changed(); } } }
@@ -635,14 +724,15 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                         if t.anim { SetTimer(w, ANIM_TIMER, 16, 0); }
                         else { t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(w, std::ptr::null(), 0); }
                     }
-                    3 => pick(None),
-                    4 => t.asks.push(Ask::Keymap),
-                    5 => t.asks.push(Ask::Turn),
-                    6 => t.asks.push(Ask::Mute),
-                    7 => t.asks.push(Ask::Shot),
-                    8 => t.asks.push(Ask::Net),
-                    9 => choose(),
-                    10 => toggle(),
+                    3 => sessions_menu(),
+                    4 => pick(None),
+                    5 => t.asks.push(Ask::Keymap),
+                    6 => t.asks.push(Ask::Turn),
+                    7 => t.asks.push(Ask::Mute),
+                    8 => t.asks.push(Ask::Shot),
+                    9 => t.asks.push(Ask::Net),
+                    10 => choose(),
+                    11 => toggle(),
                     _ => {}
                 }
             }
@@ -680,6 +770,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             if a == 0x56 && ctrl && !alt { paste(); return 0; }
             // what is for the window and not for the device
             if a == 0x52 && ctrl && !alt { if !again { t.asks.push(Ask::Turn); } t.mute = true; return 0; }
+            if a == 0x53 && ctrl && !alt && GetKeyState(0x10) < 0 { if !again { sessions_menu(); } t.mute = true; return 0; }
             if a == 0x7a || a == 13 && alt { if !again { toggle(); } return 0; }
             if a == 0x79 { if !again { t.asks.push(Ask::Meter); } return 0; }
             // (Ctrl+Shift+F9 is for the keys of a game and never a text: core/src/keymap.rs)
@@ -981,6 +1072,33 @@ unsafe fn back(code: u32) -> H {
     one::give(o.process);
     AllowSetForegroundWindow(o.pid);
     o.process
+}
+pub fn switch_to(args: &[String]) -> ! {
+    let t = s();
+    super::sound::stop();
+    let from = if t.shown { t.wnd } else { t.old };
+    one::let_go();
+    let exe = std::env::current_exe();
+    let c = exe.and_then(|p| std::process::Command::new(p).args(args).args(["--from", &from.to_string(), "--swap"]).spawn());
+    let c = match c { Ok(c) => c, Err(e) => { say(&[&tr!("Tinydroid can't start itself again: {0}", e)]); std::process::exit(1) } };
+    use std::os::windows::io::IntoRawHandle;
+    t.next = c.into_raw_handle() as H;
+    super::handed_over();
+    if t.shown { title("Tinydroid, switching session..."); }
+    unsafe {
+        AllowSetForegroundWindow(GetProcessId(t.next));
+        if !t.shown { TerminateProcess(GetCurrentProcess(), 0); }
+        t.leaving = true;
+        carry::rest();
+        super::mem::give_all();
+        let mut left = 200;
+        loop {
+            messages();
+            let r = MsgWaitForMultipleObjectsEx(1, &t.next, 100, 0x4ff, 4);
+            if r == 0 || left == 0 { TerminateProcess(GetCurrentProcess(), 0); }
+            if r == 258 { left -= 1; }
+        }
+    }
 }
 /// Start the next process and hand the window over.
 pub fn next(args: &[String]) -> ! {

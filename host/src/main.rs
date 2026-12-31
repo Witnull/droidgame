@@ -29,6 +29,7 @@ mod os;
 mod os;
 mod roam;
 mod serve;
+mod session;
 mod update;
 mod web;
 mod card;
@@ -210,6 +211,8 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --landscape      hold the device lying, for apps that do not mind
   --force-landscape keep the device in landscape even for portrait apps
   --keymap NAME    built-in game keymap preset (moba, racing, rpg) when an app has no custom map
+  --session NAME   run a named session from the shared Manydroid folder
+  --ram MB         per-session Android RAM/heap limit in MB (e.g. 512, 2048, 4096)
   --link ADDRESS   from the browser of this computer: an address for an app that waits for one (always the last option)
   --console        a shell of the device, for commands such as fps, rate, game, rotate, pm, am, input (help lists them)
   --size WxH --dpi N --locale id-ID --565
@@ -217,7 +220,7 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --script \"...\"  headless: wait ms; tap x y; swipe x y x y ms; key n; text s; rotate 0|1; shot f.png; mem.
                    What touches or reads an app (tap, swipe, key, text ...) works for every app
   --log 2..7       least important message to print";
-struct Opt { link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<(u32, u32)>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool }
+struct Opt { link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] swap: bool, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<(u32, u32)>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, session: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool }
 /// The kinds of --trace, by name
 fn traces(v: &str) -> u32 { v.split(',').map(|t| match t { "class" => T_CLASS, "call" => T_CALL, "exc" => T_EXC, "native" => T_NATIVE, "gc" => T_GC, "thread" => T_THREAD, "jni" => T_JNI, "svc" => T_SVC, "step" => T_STEP, "slow" => T_SLOW, _ => 0 }).fold(0, |x, y| x | y) }
 fn main() {
@@ -229,7 +232,7 @@ fn main() {
     if std::env::var("TINYDROID_HEAP").is_ok() { prof::begin(); }
     #[cfg(feature = "trace")]
     if std::env::var_os("TINYDROID_USED").is_some() { tinydroid_core::dex::used::ON.store(true, std::sync::atomic::Ordering::Relaxed); }
-    let mut o = Opt { link: None, speaks: None, console: false, #[cfg(windows)] window: true, #[cfg(windows)] from: 0, #[cfg(windows)] died: None, #[cfg(windows)] rose: None, nopack: false, program: false, adb: None, afds: None, serve: None, fds: None, proxy: None, apk: String::new(), apps: vec![], open: None, age: 0., share: String::new(), script: "wait 3000; shot /tmp/shot.png; mem".into(), cfg: Config::default(), trace: 0, sys: String::new(), data: String::new(), dex: String::new(), quiet: 4, stats: false };
+    let mut o = Opt { link: None, speaks: None, console: false, #[cfg(windows)] window: true, #[cfg(windows)] from: 0, #[cfg(windows)] swap: false, #[cfg(windows)] died: None, #[cfg(windows)] rose: None, nopack: false, program: false, adb: None, afds: None, serve: None, fds: None, proxy: None, apk: String::new(), apps: vec![], open: None, session: None, age: 0., share: String::new(), script: "wait 3000; shot /tmp/shot.png; mem".into(), cfg: Config::default(), trace: 0, sys: String::new(), data: String::new(), dex: String::new(), quiet: 4, stats: false };
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     let mut raw: Vec<String> = vec![];
@@ -251,6 +254,8 @@ fn main() {
             "--adb-fds" => o.afds = Some(v),
             #[cfg(windows)]
             "--from" => o.from = v.parse().unwrap_or(0),
+            #[cfg(windows)]
+            "--swap" => { o.swap = true; i -= 1; }
             #[cfg(windows)]
             "--died" => o.died = Some(v),
             #[cfg(windows)]
@@ -281,6 +286,8 @@ fn main() {
             "--locale" => o.speaks = Some(v),
             "--sim" => o.cfg.sim = if v == "none" { String::new() } else { v.to_lowercase() },
             "--budget" => o.cfg.budget_mb = v.parse().unwrap(),
+            "--ram" => { let n: u32 = v.parse().unwrap_or(512); o.cfg.ram_mb = n; o.cfg.props.push(("tinydroid.ram".into(), n.to_string())); }
+            "--session" => o.session = Some(v),
             "--app" => o.apps.push(v),
             "--open" => o.open = Some(v),
             // it comes from outside: whatever stands behind it is a part of it and no option
@@ -303,11 +310,52 @@ fn main() {
         }
     }
     update::cleanup();
-    // the system image lies next to the program, or at the top of the source tree
+    let has_arg = |flag: &str| a.iter().any(|x| x == flag);
     let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default();
     let home = [exe.clone(), exe.join("../.."), ".".into()].into_iter().find(|d| d.join("image/system").exists()).unwrap_or(exe);
     let at = |p: &str| home.join(p).to_string_lossy().into_owned();
-    let free = o.data.is_empty();
+    let mut free = o.data.is_empty();
+    let session_home = session::home_dir();
+    #[cfg(windows)]
+    let interactive_default = pick.is_none() && probe.is_none() && check.is_none() && o.serve.is_none() && raw.is_empty() && !o.program && !has_arg("--script");
+    #[cfg(not(windows))]
+    let interactive_default = false;
+    if let Some(ref sname) = o.session.clone() {
+        if !session::valid_name(sname) { eprintln!("invalid session name: {sname}"); std::process::exit(2); }
+        let _ = std::fs::create_dir_all(session_home.join("devices"));
+        if !session_home.join("devices").join(sname).join("config.json").is_file() { let _ = session::create_in(&session_home, sname); }
+        if free { o.data = session::data_dir_in(&session_home, sname).to_string_lossy().into_owned(); free = false; }
+    } else if free && interactive_default {
+        if let Ok(name) = session::ensure_default_in(&home, &session_home) {
+            o.data = session::data_dir_in(&session_home, &name).to_string_lossy().into_owned();
+            o.session = Some(name);
+            free = false;
+        }
+    }
+    if let Some(ref sname) = o.session {
+        let sc = session::load_cfg_in(&session_home, sname);
+        if !has_arg("--size") { if let Some((w, h)) = sc.size.as_deref().and_then(|s| s.split_once('x')) { if let (Ok(w), Ok(h)) = (w.parse(), h.parse()) { o.cfg.w = w; o.cfg.h = h; } } }
+        if !has_arg("--dpi") { if let Some(d) = sc.dpi { o.cfg.dpi = d; } }
+        if o.speaks.is_none() { if let Some(l) = sc.locale { o.speaks = Some(l); } }
+        if o.proxy.is_none() { if let Some(p) = sc.proxy { if net::proxy(&p).is_some() { o.proxy = Some(p); } } }
+        if !has_arg("--gl") { if let Some(g) = sc.graphics { let _ = tinydroid_core::gl::host::way(&g); } }
+        if !has_arg("--fps") { if let Some(f) = sc.fps { o.cfg.props.push(("tinydroid.fps".into(), f.to_string())); } }
+        if let Some(mem) = sc.memory {
+            if !has_arg("--budget") { o.cfg.budget_mb = mem; }
+            if !has_arg("--ram") { o.cfg.ram_mb = mem; o.cfg.props.push(("tinydroid.ram".into(), mem.to_string())); }
+        }
+        if !has_arg("--game") && !has_arg("--no-game") {
+            if let Some(g) = sc.game { if matches!(g.as_str(), "auto" | "on" | "off") { o.cfg.props.push(("tinydroid.game".into(), g)); } }
+        }
+        if sc.force_landscape && !has_arg("--force-landscape") {
+            o.cfg.props.push(("tinydroid.rotate".into(), "1".into()));
+            o.cfg.props.push(("tinydroid.landscape".into(), "force".into()));
+        }
+        if !has_arg("--keymap") { if let Some(k) = sc.keymap { o.cfg.props.push(("tinydroid.keymap".into(), k)); } }
+        if o.adb.is_none() && !noadb { if let Some(p) = sc.adb { o.adb = Some(p); } }
+        #[cfg(windows)]
+        if !has_arg("--offline") && !has_arg("--net") { if sc.network == Some(false) { off = true; } }
+    }
     if free { o.data = at("storage"); }
     #[cfg(windows)]
     {
@@ -905,7 +953,7 @@ fn window_first(o: &mut Opt) -> Result<(), String> {
     os::guard();
     if o.quiet == 4 { o.quiet = 5; }
     if o.cfg.net { o.cfg.net = disk::text(format!("{d}\\network")).map_or(true, |s| s.trim() != "0"); }
-    if !std::env::args().any(|a| a == "--size") { let (x, y, z) = w::fit(); o.cfg.w = x; o.cfg.h = y; if !std::env::args().any(|a| a == "--dpi") { o.cfg.dpi = z; } }
+    if !std::env::args().any(|a| a == "--size") && o.session.as_ref().and_then(|s| session::load_cfg_in(&session::home_dir(), s).size).is_none() { let (x, y, z) = w::fit(); o.cfg.w = x; o.cfg.h = y; if !std::env::args().any(|a| a == "--dpi") { o.cfg.dpi = z; } }
     if let Some((x, y, z)) = sharp(o, &d) { o.cfg.w = x; o.cfg.h = y; o.cfg.dpi = z; }
     w::open(o.cfg.w, o.cfg.h, o.cfg.net);
     w::dots(o.cfg.dpi);
@@ -954,8 +1002,14 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     }.to_string()));
     if let Some((code, at)) = o.died.as_ref().map(|c| (u32::from_str_radix(c, 16).unwrap_or(0), 0)).or(o.rose) { tally::broke(code, at); }
     let mut talk = if o.console { console::Talk::new(&mut m, o.from) } else { None };
+    let session_home = session::home_dir();
+    if let Some(ref sname) = o.session {
+        w::session_name(sname);
+        session::set_active_in(&session_home, sname);
+        session::write_run_in(&session_home, sname, "native", std::process::id(), 0, adb.as_ref().map_or(0, |a| a.port()));
+    }
     // what this process was started with, without what was for it alone
-    let same = || { let (mut v, mut a) = (one::pick(), std::env::args().skip(1)); while let Some(x) = a.next() { if ["--open", "--age", "--from", "--adb-fds", "--died", "--rose"].contains(&x.as_str()) { a.next(); } else if x == "--link" { break; } else { v.push(x); } } v };
+    let same = || { let (mut v, mut a) = (one::pick(), std::env::args().skip(1)); while let Some(x) = a.next() { if ["--open", "--age", "--from", "--adb-fds", "--died", "--rose"].contains(&x.as_str()) { a.next(); } else if x == "--swap" { } else if x == "--link" { break; } else { v.push(x); } } v };
     {
         let old = ["--age".to_string(), t0.elapsed().as_secs_f64().max(1.).to_string()];
         let app = [&["--open".to_string(), guest.clone()], &old[..], &same()].concat();
@@ -972,7 +1026,11 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         std::env::set_var("TINYDROID_LEFT", format!("{from} {}", w::ms()));
         w::next(&v)
     };
-    let end = |m: &mut Machine| -> ! { leave(m); w::quit() };
+    let end = |m: &mut Machine| -> ! {
+        if let Some(ref sname) = o.session { session::clear_run_in(&session_home, sname, std::process::id()); }
+        leave(m);
+        w::quit()
+    };
     let break_it = o.cfg.props.iter().find(|p| p.0 == "debug.crash").and_then(|p| p.1.split_once(',')).and_then(|(k, s)| Some((k.to_string(), s.parse::<f64>().ok()?)));
     w::run(&mut || {
         if let Some((k, s)) = &break_it { if o.died.is_none() && o.rose.is_none() && w::shown() && t0.elapsed().as_secs_f64() - o.age > *s { if k == "hang" { m.hush(); } else { os::check::break_it(k); } } }
@@ -1061,6 +1119,82 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                         });
                     }
                 }
+                Ask::SwitchSession(target, new_window) => {
+                    let cur = o.session.clone().unwrap_or_default();
+                    let target_data = session::data_dir_in(&session_home, &target).to_string_lossy().into_owned();
+                    if new_window {
+                        if !w::focus_folder(&target_data) {
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = std::process::Command::new(exe).args(["--session", &target]).spawn();
+                            }
+                        }
+                    } else if target == cur {
+                        tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Already on session {target}"), 2000);
+                    } else {
+                        if let Some(run) = session::read_run_in(&session_home, &target) {
+                            if run.mode == "native" && w::focus_folder(&target_data) {
+                                continue;
+                            }
+                            if run.mode == "web" {
+                                session::stop_pid(run.pid);
+                                for _ in 0..40 {
+                                    if !session::pid_alive(run.pid) { break; }
+                                    std::thread::sleep(std::time::Duration::from_millis(50));
+                                }
+                                session::clear_run_in(&session_home, &target, run.pid);
+                            }
+                        }
+                        session::set_active_in(&session_home, &target);
+                        if !cur.is_empty() { session::clear_run_in(&session_home, &cur, std::process::id()); }
+                        tinydroid_core::hands::halt();
+                        leave(&mut m);
+                        w::switch_to(&["--session".into(), target]);
+                    }
+                }
+                Ask::NewSession => {
+                    let name = session::next_free_name_in(&session_home, "session");
+                    match session::create_in(&session_home, &name) {
+                        Ok(_) => {
+                            let cur = o.session.clone().unwrap_or_default();
+                            session::set_active_in(&session_home, &name);
+                            if !cur.is_empty() { session::clear_run_in(&session_home, &cur, std::process::id()); }
+                            tinydroid_core::hands::halt();
+                            leave(&mut m);
+                            w::switch_to(&["--session".into(), name]);
+                        }
+                        Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &e, 4000),
+                    }
+                }
+                Ask::OpenManager => {
+                    let mgr = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("manydroid.exe")));
+                    if let Some(p) = mgr.filter(|p| p.is_file()) {
+                        let _ = std::process::Command::new(p).spawn();
+                    } else {
+                        let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", "http://localhost:9100/"]).spawn();
+                    }
+                }
+                Ask::ChangeHome => {
+                    if let Some(dest) = w::pick_folder("Choose new data folder for all sessions") {
+                        let dest_path = std::path::PathBuf::from(&dest);
+                        let cur = o.session.clone().unwrap_or_else(|| "default".into());
+                        let active_others: Vec<_> = session::list_in(&session_home).into_iter().filter(|e| e.name != cur && e.running.is_some()).collect();
+                        if !active_others.is_empty() {
+                            tinydroid_core::fw::sysui::toast(&mut m.vm, "Stop other running sessions before moving data folder", 5000);
+                        } else {
+                            let base = session::app_dir();
+                            session::clear_run_in(&session_home, &cur, std::process::id());
+                            tinydroid_core::hands::halt();
+                            m.vm.ext.files.fs.sync();
+                            match session::migrate_home_in(&base, &session_home, &dest_path) {
+                                Ok(_) => {
+                                    leave(&mut m);
+                                    w::switch_to(&["--session".into(), cur]);
+                                }
+                                Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Migration failed: {e}"), 6000),
+                            }
+                        }
+                    }
+                }
                 Ask::Net => { let on = !o.cfg.net; let _ = std::fs::write(format!("{}\\network", std::env::var("TINYDROID_DATA").unwrap_or_default()), if on { "1" } else { "0" }); go(&guest, &mut m, &mut adb) }
                 // an app in front gets the time to save, as if somebody had pressed Home
                 Ask::Close => { if guest.is_empty() || close.is_some() { end(&mut m); } close = Some(std::time::Instant::now()); m.key(0, 3, 0); m.key(1, 3, 0); }
@@ -1092,7 +1226,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 upd_pending = Some((sha, url));
             }
             if let Some(t) = upd_msg.lock().unwrap().take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 4500); }
-            let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w::title(&format!("Tinydroid{}, {} MB RAM{}", if w::playing() { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) }));
+            let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); let sn = o.session.as_deref().map_or(String::new(), |n| format!(" [{n}]")); w::title(&format!("Tinydroid{sn}{}, {} MB RAM{}", if w::playing() { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) }));
         }
         // messages wake this loop up, sockets do not: look often while somebody is connected
         let d = adb.as_mut().map_or(d, |a| { let t = a.pump(&mut m); if a.busy() { d.min(t).min(15_000_000) } else { d } });

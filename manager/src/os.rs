@@ -34,10 +34,7 @@ mod sys {
         Some(Load { ram: kb("VmRSS:") << 10, cpu: (w.get(11)?.parse::<f64>().ok()? + w.get(12)?.parse::<f64>().ok()?) / hz })
     }
     pub fn browse(url: &str) { let _ = Command::new("xdg-open").arg(url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn(); }
-    pub fn home() -> std::path::PathBuf {
-        let v = |k: &str| std::env::var_os(k).filter(|x| !x.is_empty()).map(std::path::PathBuf::from);
-        v("XDG_DATA_HOME").or_else(|| v("HOME").map(|h| h.join(".local/share"))).unwrap_or_else(|| ".".into()).join("manydroid")
-    }
+    pub fn focus_window(_: &Path) -> bool { false }
 }
 
 #[cfg(windows)]
@@ -103,10 +100,47 @@ mod sys {
         }
         Some(l)
     }
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowExW(p: H, a: H, c: *const u16, t: *const u16) -> H;
+        fn IsIconic(w: H) -> i32;
+        fn ShowWindow(w: H, how: i32) -> i32;
+        fn SetForegroundWindow(w: H) -> i32;
+    }
+    pub fn focus_window(data: &Path) -> bool {
+        let d = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf()).to_string_lossy().into_owned();
+        let mark = d.trim_end_matches(['\\', '/']).to_lowercase().replace('/', "\\").bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        let cls: Vec<u16> = format!("Manydroid-{mark:016x}\0").encode_utf16().collect();
+        unsafe {
+            let w = FindWindowExW(0, 0, cls.as_ptr(), std::ptr::null());
+            if w == 0 { return false; }
+            if IsIconic(w) != 0 { ShowWindow(w, 9); }
+            SetForegroundWindow(w);
+            true
+        }
+    }
     pub fn browse(url: &str) { let _ = Command::new("explorer").arg(url).spawn(); }
-    pub fn home() -> std::path::PathBuf { std::env::var_os("LOCALAPPDATA").map_or(".".into(), std::path::PathBuf::from).join("Manydroid") }
 }
 pub use sys::*;
+
+pub fn app_dir() -> std::path::PathBuf {
+    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| ".".into());
+    [exe.clone(), exe.join("../.."), ".".into()]
+        .into_iter()
+        .find(|d| d.join("image/system").exists() || d.join("manydroid").is_dir() || d.join("home.txt").is_file())
+        .unwrap_or(exe)
+}
+
+pub fn default_home() -> std::path::PathBuf { app_dir().join("manydroid") }
+
+pub fn home() -> std::path::PathBuf {
+    let base = app_dir();
+    if let Ok(t) = std::fs::read_to_string(base.join("home.txt")) {
+        let s = t.trim();
+        if !s.is_empty() { return std::path::PathBuf::from(s); }
+    }
+    default_home()
+}
 
 /// Copy a folder with everything in it. Where the file system can, the copies share their blocks until one of them changes.
 pub fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -114,8 +148,7 @@ pub fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let (a, b, t) = (e.path(), to.join(e.file_name()), e.file_type()?);
-        // the claim of a device is its own
-        if e.file_name() == ".lock" { continue; }
+        if e.file_name() == ".lock" || e.file_name() == "run.json" { continue; }
         if t.is_dir() { copy(&a, &b)?; continue; }
         #[cfg(unix)]
         if t.is_symlink() { std::os::unix::fs::symlink(std::fs::read_link(&a)?, &b)?; continue; }

@@ -82,6 +82,7 @@ body.drop main { outline: 4px dashed var(--go); outline-offset: -12px; }
 <body>
 <header>
   <h1>Manydroid</h1><span id="sum" role="status"></span>
+  <button id="homebtn" title="Change session data folder"></button>
   <label><span data-t="Size"></span><input type="range" id="size" min="120" max="340" step="10"></label>
   <button id="all" data-t="Select all"></button>
   <button id="add" class="main" data-t="New devices"></button>
@@ -111,8 +112,12 @@ body.drop main { outline: 4px dashed var(--go); outline-offset: -12px; }
   <details><summary data-t="More settings"></summary>
     <div class="row"><label class="field"><span data-t="Pixel density"></span><input name="dpi" type="number" min="72" max="960" placeholder="320"></label>
     <label class="field"><span data-t="Frames per second"></span><input name="fps" type="number" min="1" max="240"></label>
-    <label class="field"><span data-t="Memory for an app, MB"></span><input name="memory" type="number" min="20"></label>
-    <label class="field"><span data-t="Graphics"></span><select name="graphics"><option value="">auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label></div>
+    <label class="field"><span data-t="Memory for an app, MB"></span><input name="memory" type="number" min="20" placeholder="2048"></label>
+    <label class="field"><span data-t="Graphics"></span><select name="graphics"><option value="">auto</option><option value="gpu">GPU</option><option value="cpu">CPU</option></select></label>
+    <label class="field"><span>Game mode</span><select name="game"><option value="">auto</option><option value="on">on</option><option value="off">off</option></select></label>
+    <label class="field"><span>Keymap</span><select name="keymap"><option value="">none</option><option value="moba">moba</option><option value="racing">racing</option><option value="rpg">rpg</option></select></label>
+    <label class="field"><span>Boot mode</span><select name="mode"><option value="">web</option><option value="web">web</option><option value="native">native</option></select></label></div>
+    <label class="check"><input type="checkbox" name="force_landscape"><span>Force landscape</span></label>
   </details>
   <label class="check"><input type="checkbox" name="network" checked><span data-t="Internet access"></span></label>
   <label class="check"><input type="checkbox" name="restart"><span data-t="Start again if it stops by itself"></span></label>
@@ -126,7 +131,7 @@ body.drop main { outline: 4px dashed var(--go); outline-offset: -12px; }
 
 <dialog id="big" aria-labelledby="bigh"><iframe id="live" title="Screen"></iframe><div id="side">
   <h2 id="bigh"></h2><p id="bigp"></p>
-  <div class="acts"><button data-key="back" data-t="Back"></button><button data-key="home" data-t="Home"></button><button id="shot" data-t="Save picture"></button><button id="copy" data-t="Clone"></button><button id="keep" data-t="Save as template"></button></div>
+  <div class="acts"><button id="bootnat">Native Window</button><button id="bootweb">Browser</button><button data-key="back" data-t="Back"></button><button data-key="home" data-t="Home"></button><button id="shot" data-t="Save picture"></button><button id="copy" data-t="Clone"></button><button id="keep" data-t="Save as template"></button></div>
   <h3 data-t="Snapshots"></h3><ul id="snaps"></ul><div class="acts"><button id="snap" data-t="Save snapshot"></button></div>
   <h3 data-t="Log"></h3><pre id="log" tabindex="0"></pre>
   <div class="end"><button data-close class="main" data-t="Close"></button></div></div></dialog>
@@ -154,11 +159,12 @@ async function on(names, tool, a = {}) { names.forEach(n => busy.add(n)); draw()
 
 function card(n) {
   const li = document.createElement('li'); li.className = 'phone';
-  li.innerHTML = '<button class="glass"><img alt="" hidden><span></span></button><label class="tape"><input type="checkbox"><b></b><i></i></label><div class="tools"><button></button><button></button></div>';
-  const [glass, , ] = li.children, [img, span] = glass.children, box = li.querySelector('input'), [run, look] = li.querySelectorAll('.tools button');
+  li.innerHTML = '<button class="glass"><img alt="" hidden><span></span></button><label class="tape"><input type="checkbox"><b></b><i></i></label><div class="tools"><button></button><button></button><button></button></div>';
+  const [glass, , ] = li.children, [img, span] = glass.children, box = li.querySelector('input'), [run, nat, look] = li.querySelectorAll('.tools button');
   li.querySelector('b').textContent = n; box.setAttribute('aria-label', t('Select {0}', n)); glass.setAttribute('aria-label', n);
   box.onchange = () => { box.checked ? picked.add(n) : picked.delete(n); draw(); };
   run.onclick = () => on([n], find(n).running ? 'stop_devices' : 'start_devices');
+  nat.onclick = () => on([n], 'start_devices', { mode: 'native' });
   look.onclick = () => show(n);
   // together: a tap or a swipe on one of them goes to all that are selected, at the same place of their screens
   let from = null;
@@ -172,7 +178,7 @@ function card(n) {
   };
   glass.onclick = () => { if (!all()) show(n); };
   img.draggable = false;
-  const c = { li, img, span, box, run, look, mem: li.querySelector('i'), url: null, seen: true };
+  const c = { li, img, span, box, run, nat, look, mem: li.querySelector('i'), url: null, seen: true };
   eyes.observe(li); li.dataset.n = n; return c;
 }
 const eyes = new IntersectionObserver(l => { for (const e of l) { const c = cards.get(e.target.dataset.n); if (c) c.seen = e.isIntersecting; } }, { rootMargin: '200px' });
@@ -185,15 +191,19 @@ function draw() {
     let c = cards.get(d.name); if (!c) cards.set(d.name, c = card(d.name));
     if ($('#wall').children[i] !== c.li) $('#wall').insertBefore(c.li, $('#wall').children[i] ?? null);
     put(c.li, 'className', 'phone' + (d.running ? ' on' : d.crashed ? ' bad' : '') + (picked.has(d.name) ? ' picked' : ''));
-    put(c.box, 'checked', picked.has(d.name)); put(c.run, 'disabled', busy.has(d.name));
-    put(c.run, 'textContent', t(d.running ? 'Stop' : 'Start')); put(c.look, 'textContent', t('Open'));
-    put(c.mem, 'textContent', d.running ? `${Math.round(d.ram / 1048576)} MB` : '');
-    if (!d.running && c.url) { URL.revokeObjectURL(c.url); c.url = null; c.img.hidden = true; c.img.removeAttribute('src'); }
-    put(c.span, 'hidden', !c.img.hidden); put(c.span, 'textContent', t(d.running ? 'Waiting for a picture' : d.crashed ? 'Stopped by itself. Open the log to see why.' : 'Off'));
+    put(c.box, 'checked', picked.has(d.name)); put(c.run, 'disabled', busy.has(d.name)); put(c.nat, 'disabled', busy.has(d.name));
+    put(c.run, 'textContent', t(d.running ? 'Stop' : 'Start'));
+    c.nat.hidden = state.platform !== 'windows';
+    put(c.nat, 'textContent', d.running && d.mode === 'native' ? 'Focus' : 'Native');
+    put(c.look, 'textContent', t('Open'));
+    put(c.mem, 'textContent', d.running ? `${d.mode === 'native' ? 'Win · ' : ''}${Math.round((d.ram ?? 0) / 1048576)} MB` : '');
+    if ((!d.running || d.mode === 'native') && c.url) { URL.revokeObjectURL(c.url); c.url = null; c.img.hidden = true; c.img.removeAttribute('src'); }
+    put(c.span, 'hidden', !c.img.hidden); put(c.span, 'textContent', t(d.running ? (d.mode === 'native' ? 'Running in native window' : 'Waiting for a picture') : d.crashed ? 'Stopped by itself. Open the log to see why.' : 'Off'));
     const s = (d.settings.size ?? '720x1280').split('x'); if (!c.url) c.li.style.setProperty('--shape', `${s[0]} / ${s[1]}`);
   });
   const l = state.devices.filter(d => d.running);
   put($('#sum'), 'textContent', state.devices.length ? t('{0} of {1} running, {2} MB', l.length, state.devices.length, Math.round(l.reduce((a, d) => a + (d.ram ?? 0), 0) / 1048576)) : '');
+  if (state.home) { put($('#homebtn'), 'textContent', 'Folder: ' + state.home.split(/[\\/]/).slice(-2).join('/')); $('#homebtn').title = state.home; }
   $('#none').hidden = state.devices.length > 0 || lost; $('#all').hidden = !state.devices.length; $('#bar').hidden = !picked.size;
   put($('#count'), 'textContent', t('{0} selected', picked.size));
 }
@@ -203,7 +213,7 @@ async function refresh() {
 }
 /** Pictures one after another, four at a time, and only of those that can be seen: a wall of fifty must not cost more than it shows */
 async function pictures() {
-  const l = document.hidden || $('#big').open ? [] : state.devices.filter(d => d.running && cards.get(d.name)?.seen);
+  const l = document.hidden || $('#big').open ? [] : state.devices.filter(d => d.running && d.mode !== 'native' && cards.get(d.name)?.seen);
   await Promise.all([0, 1, 2, 3].map(async () => {
     for (let d; d = l.shift();) {
       const c = cards.get(d.name);
@@ -222,7 +232,7 @@ for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.c
 for (const d of [$('#make'), $('#ask'), $('#big')]) d.onpointerdown = e => { if (e.target === d) { const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); } };
 /** A form in a dialog: it closes when what it does has worked, and says what went wrong otherwise */
 function form(d, go) { const f = d.querySelector('form'), w = d.querySelector('.wrong'), b = f.querySelector('.end button:last-child'); w.textContent = ''; b.disabled = false; f.onsubmit = async e => { e.preventDefault(); b.disabled = true; w.textContent = ''; try { await go(f); d.close(); await refresh(); } catch (e) { w.textContent = e.message; } b.disabled = false; }; d.showModal(); }
-const KEYS = ['size', 'locale', 'proxy', 'dpi', 'fps', 'memory', 'graphics'];
+const KEYS = ['size', 'locale', 'proxy', 'dpi', 'fps', 'memory', 'graphics', 'game', 'keymap', 'mode'];
 function make(names) {
   const f = $('#make form'), one = names?.length === 1 ? find(names[0]).settings : null;
   f.reset(); $('#first').hidden = $('#temp').hidden = $('#now').hidden = !!names;
@@ -230,11 +240,11 @@ function make(names) {
   $('#makeh').textContent = names ? t('Settings of {0}', names.length > 3 ? names.length : names.join(', ')) : t('New devices'); $('#makego').textContent = t(names ? 'Save settings' : 'Create');
   $('#makep').hidden = !names; $('#makep').textContent = t(one ? 'The settings count from the next start.' : 'Empty fields stay as they are. The settings count from the next start.');
   f.elements.template.replaceChildren(new Option(t('Empty device'), ''), ...state.templates.map(x => new Option(x, x))); $('#temp').hidden ||= !state.templates.length;
-  for (const k of ['network', 'restart']) f.elements[k].indeterminate = !!names && !one;
-  if (one) { for (const k of KEYS) f.elements[k].value = one[k] ?? ''; f.elements.network.checked = one.network !== false; f.elements.restart.checked = !!one.restart; }
+  for (const k of ['network', 'restart', 'force_landscape']) f.elements[k].indeterminate = !!names && !one;
+  if (one) { for (const k of KEYS) f.elements[k].value = one[k] ?? ''; f.elements.network.checked = one.network !== false; f.elements.restart.checked = !!one.restart; f.elements.force_landscape.checked = !!one.force_landscape; }
   form($('#make'), async f => {
     const s = {}; for (const k of KEYS) { const v = f.elements[k].value.trim(); if (v || one) s[k] = v || null; }
-    for (const k of ['network', 'restart']) if (!f.elements[k].indeterminate) s[k] = f.elements[k].checked;
+    for (const k of ['network', 'restart', 'force_landscape']) if (!f.elements[k].indeterminate) s[k] = f.elements[k].checked;
     if (names) return partly(await call('configure_devices', { devices: names.join(','), settings: s }));
     if (!f.elements.template.value) for (const k in s) if (s[k] === null) delete s[k];
     const l = (await call('create_devices', { count: +f.elements.count.value, prefix: f.elements.prefix.value, template: f.elements.template.value || null, settings: s })).split('\n');
@@ -242,7 +252,7 @@ function make(names) {
   });
 }
 function question(h, p, go, o = {}) {
-  $('#askh').textContent = h; $('#askp').textContent = p; $('#askf').hidden = !o.label; const i = $('#askf input'); i.disabled = !o.label; i.required = !!o.label; i.value = o.value ?? ''; i.type = o.number ? 'number' : 'text'; i.min = 1; $('#askf span').textContent = o.label ?? '';
+  $('#askh').textContent = h; $('#askp').textContent = p; $('#askf').hidden = !o.label; const i = $('#askf input'); i.disabled = !o.label; i.required = !!o.label && !o.free; i.pattern = o.free ? '.*' : '[A-Za-z0-9_][A-Za-z0-9_\\-]*'; i.maxLength = o.free ? 500 : 40; i.value = o.value ?? ''; i.type = o.number ? 'number' : 'text'; i.min = 1; $('#askf span').textContent = o.label ?? '';
   $('#askgo').textContent = o.yes ?? t('Create'); $('#askgo').className = o.risky ? 'risky' : 'main'; form($('#ask'), f => go(f.elements.v.value));
 }
 async function install(files, names) {
@@ -254,8 +264,8 @@ async function install(files, names) {
   }
   refresh();
 }
-function show(n) { open = n; const d = find(n); $('#bigh').textContent = n; $('#live').hidden = true; $('#log').textContent = ''; $('#big').showModal(); if (d.running) { $('#live').src = `http://localhost:${d.screen}/`; $('#live').hidden = false; const [w, h] = (d.settings.size ?? '720x1280').split('x'); $('#live').style.setProperty('--ratio', w / h); } facts(); snaps(); log(); }
-function facts() { const d = find(open); if (!d) return $('#big').close(); put($('#bigp'), 'textContent', d.running ? t('Memory {0} MB, adb connect localhost:{1}', Math.round(d.ram / 1048576), d.adb) : t(d.crashed ? 'Stopped by itself. Open the log to see why.' : 'Turned off. Start it to see its screen.')); for (const b of document.querySelectorAll('#big [data-key], #shot')) b.disabled = !d.running; }
+function show(n) { open = n; const d = find(n); $('#bigh').textContent = n; $('#live').hidden = true; $('#log').textContent = ''; $('#big').showModal(); if (d.running && d.mode !== 'native') { $('#live').src = `http://localhost:${d.screen}/`; $('#live').hidden = false; const [w, h] = (d.settings.size ?? '720x1280').split('x'); $('#live').style.setProperty('--ratio', w / h); } facts(); snaps(); log(); }
+function facts() { const d = find(open); if (!d) return $('#big').close(); $('#bootnat').hidden = state.platform !== 'windows'; put($('#bigp'), 'textContent', d.running ? (d.mode === 'native' ? `Native window, ${Math.round((d.ram ?? 0) / 1048576)} MB, adb connect localhost:${d.adb}` : t('Memory {0} MB, adb connect localhost:{1}', Math.round((d.ram ?? 0) / 1048576), d.adb)) : t(d.crashed ? 'Stopped by itself. Open the log to see why.' : 'Turned off. Start it to see its screen.')); for (const b of document.querySelectorAll('#big [data-key], #shot')) b.disabled = !d.running; }
 async function log() { const n = open; if (!n) return; try { const s = await call('read_log', { device: n, lines: 300 }), e = $('#log'), end = e.scrollTop + e.clientHeight > e.scrollHeight - 30; if (open === n && e.textContent !== s) { e.textContent = s; if (end) e.scrollTop = e.scrollHeight; } } catch { } if (open === n) setTimeout(log, 2000); }
 async function snaps() {
   const n = open, l = JSON.parse(await call('snapshot', { device: n, action: 'list' }).catch(() => '[]')); if (open !== n) return;
@@ -266,6 +276,9 @@ async function snaps() {
   }));
 }
 $('#big').onclose = () => { open = null; $('#live').src = 'about:blank'; };
+$('#bootnat').onclick = () => on([open], 'start_devices', { mode: 'native' }).then(() => show(open));
+$('#bootweb').onclick = () => on([open], 'start_devices', { mode: 'web' }).then(() => show(open));
+$('#homebtn').onclick = () => question('Change session data folder', `Current: ${state.home}\nLeave blank to reset to portable default (${state.default_home}). Running sessions will stop during migration.`, async v => { const r = await call('change_home', { path: v.trim() }); news(r); }, { label: 'New folder path (empty = portable default)', value: state.home, yes: 'Migrate', free: true });
 $('#add').onclick = $('#add2').onclick = () => make(); $('#conf').onclick = () => make([...picked]);
 $('#all').onclick = () => { state.devices.forEach(d => picked.add(d.name)); draw(); }; $('#nobody').onclick = () => { picked.clear(); draw(); };
 for (const b of document.querySelectorAll('[data-do]')) b.onclick = () => on([...picked], b.dataset.do);

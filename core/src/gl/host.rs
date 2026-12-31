@@ -92,7 +92,10 @@ fn wanted() -> u8 { match [WAY.load(Relaxed), env().0, SET.load(Relaxed)].into_i
 /// May finished pictures go into the window without us? Somebody may have said no (`straight=0`), or the host may have seen that nothing
 /// comes of it. For a card that is none there is nothing to gain.
 static ALONE: AtomicBool = AtomicBool::new(true);
+static ROTATION: AtomicU8 = AtomicU8::new(0);
 pub fn alone(on: bool) { ALONE.store(on, Relaxed); }
+pub fn set_rotation(rot: u8) { ROTATION.store(rot & 3, Relaxed); }
+pub fn rotation() -> u8 { ROTATION.load(Relaxed) & 3 }
 #[allow(static_mut_refs)]
 pub fn direct() -> bool { env().3 || ALONE.load(Relaxed) && unsafe { CARD.as_ref().is_some_and(|c| !c.soft()) } }
 
@@ -127,7 +130,7 @@ own! {
     glReadPixels(x: i32, y: i32, w: i32, h: i32, f: u32, t: u32, p: *mut u8); glPixelStorei(e: u32, v: i32); glViewport(x: i32, y: i32, w: i32, h: i32); glScissor(x: i32, y: i32, w: i32, h: i32);
     glActiveTexture(e: u32); glBindTexture(t: u32, n: u32); glTexParameteri(t: u32, e: u32, v: i32); glTexImage2D(t: u32, l: i32, i: i32, w: i32, h: i32, b: i32, f: u32, y: u32, p: *const u8); glTexSubImage2D(t: u32, l: i32, x: i32, y: i32, w: i32, h: i32, f: u32, k: u32, p: *const u8); glTexImage3D(t: u32, l: i32, i: i32, w: i32, h: i32, d: i32, b: i32, f: u32, y: u32, p: *const u8); glTexSubImage3D(t: u32, l: i32, x: i32, y: i32, z: i32, w: i32, h: i32, d: i32, f: u32, k: u32, p: *const u8);
     glShaderSource(s: u32, n: i32, p: *const *const c_char, l: *const i32); glGetShaderiv(s: u32, e: u32, p: *mut i32); glGetShaderInfoLog(s: u32, n: i32, l: *mut i32, p: *mut u8); glLinkProgram(p: u32); glGetProgramiv(p: u32, e: u32, v: *mut i32); glGetProgramInfoLog(s: u32, n: i32, l: *mut i32, p: *mut u8); glGetAttachedShaders(p: u32, n: i32, c: *mut i32, s: *mut u32); glGetUniformLocation(p: u32, n: *const c_char) -> i32; glGetUniformiv(p: u32, l: i32, v: *mut i32);
-    glCreateShader(k: u32) -> u32; glCompileShader(s: u32); glDeleteShader(s: u32); glCreateProgram() -> u32; glAttachShader(p: u32, s: u32); glUseProgram(p: u32); glUniform4f(l: i32, x: f32, y: f32, z: f32, w: f32); glDrawArrays(k: u32, a: i32, n: i32); glBlendFunc(s: u32, d: u32); glGenTextures(n: i32, p: *mut u32);
+    glCreateShader(k: u32) -> u32; glCompileShader(s: u32); glDeleteShader(s: u32); glCreateProgram() -> u32; glAttachShader(p: u32, s: u32); glUseProgram(p: u32); glUniform1i(l: i32, v: i32); glUniform4f(l: i32, x: f32, y: f32, z: f32, w: f32); glDrawArrays(k: u32, a: i32, n: i32); glBlendFunc(s: u32, d: u32); glGenTextures(n: i32, p: *mut u32);
 }
 /// One function of the application's: where the driver has it, which of its arguments are floats, and what we do instead
 #[derive(Clone, Copy)]
@@ -383,14 +386,13 @@ impl Drop for Shot { fn drop(&mut self) { if self.col != 0 { let s = self.sync.r
 pub struct Above { pub id: u64, /* the screen */ pub w: i32, pub h: i32, /* the first of the lines, and the one behind the last */ pub t: i32, pub b: i32, pub px: Vec<u32>, pub place: [i32; 4] }
 /// The same as a texture, and the program that draws it
 #[derive(Default)]
-struct Over { prog: u32, tex: u32, at: i32, id: u64, bad: bool }
+struct Over { prog: u32, tex: u32, at: i32, rot: i32, id: u64, bad: bool, rtex: u32, rfbo: u32, rw: i32, rh: i32 }
 impl Over {
-    /// Our own context is the current one, and the window is where it draws.
-    fn draw(&mut self, d: &Card, a: &Above, w: i32, h: i32) {
-        if self.bad { return; }
+    fn ensure(&mut self, d: &Card) -> bool {
+        if self.bad { return false; }
         if self.prog == 0 {
             let p = d.glCreateProgram();
-            for (k, t) in [(0x8b31, "#version 300 es\nuniform vec4 r;out vec2 t;void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1);t=p;gl_Position=vec4(mix(r.xy,r.zw,p),0.,1.);}"), (0x8b30, "#version 300 es\nprecision mediump float;uniform sampler2D s;in highp vec2 t;out vec4 c;void main(){c=texture(s,t);}")] {
+            for (k, t) in [(0x8b31, "#version 300 es\nuniform vec4 r;uniform int rot;out vec2 t;void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1);t=p;vec2 q=mix(r.xy,r.zw,p);if(rot==1)q=vec2(q.y,-q.x);else if(rot==2)q=-q;else if(rot==3)q=vec2(-q.y,q.x);gl_Position=vec4(q,0.,1.);}"), (0x8b30, "#version 300 es\nprecision mediump float;uniform sampler2D s;in highp vec2 t;out vec4 c;void main(){c=texture(s,t);}")] {
                 let (s, q, n) = (d.glCreateShader(k), t.as_ptr() as *const c_char, t.len() as i32);
                 d.glShaderSource(s, 1, &q, &n);
                 d.glCompileShader(s);
@@ -400,11 +402,17 @@ impl Over {
             d.glLinkProgram(p);
             let mut ok = 0;
             d.glGetProgramiv(p, 0x8b82, &mut ok);
-            if ok == 0 { self.bad = true; return; }
+            if ok == 0 { self.bad = true; return false; }
             self.prog = p;
             self.at = d.glGetUniformLocation(p, c"r".as_ptr());
+            self.rot = d.glGetUniformLocation(p, c"rot".as_ptr());
             d.glGenTextures(1, &mut self.tex);
         }
+        true
+    }
+    /// Our own context is the current one, and the window is where it draws.
+    fn draw(&mut self, d: &Card, a: &Above, w: i32, h: i32, rot: u8) {
+        if !self.ensure(d) { return; }
         d.glBindTexture(0x0de1, self.tex);
         if self.id != a.id {
             self.id = a.id;
@@ -417,8 +425,47 @@ impl Over {
         d.glUseProgram(self.prog);
         let y = |l: i32| 1. - 2. * l as f32 / a.h as f32;
         d.glUniform4f(self.at, -1., y(a.t), 1., y(a.b));
+        d.glUniform1i(self.rot, rot as i32);
         d.glDrawArrays(5, 0, 4);
         d.glDisable(0x0be2);
+        d.glBindTexture(0x0de1, 0);
+    }
+    /// Blit the current read framebuffer into a helper texture and draw it rotated into FBO 0.
+    fn draw_rotated(&mut self, d: &Card, sw: i32, sh: i32, a: &Above, w: i32, h: i32, rot: u8) {
+        if !self.ensure(d) { return; }
+        if self.rtex == 0 {
+            d.glGenTextures(1, &mut self.rtex);
+            d.glGenFramebuffers(1, &mut self.rfbo);
+        }
+        d.glBindTexture(0x0de1, self.rtex);
+        if (self.rw, self.rh) != (sw, sh) {
+            (self.rw, self.rh) = (sw, sh);
+            for (e, v) in [(0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812f), (0x2803, 0x812f)] { d.glTexParameteri(0x0de1, e, v); }
+            d.glTexImage2D(0x0de1, 0, 0x8058, sw, sh, 0, 0x1908, 0x1401, std::ptr::null());
+            d.glBindFramebuffer(0x8ca9, self.rfbo);
+            d.glFramebufferTexture2D(0x8ca9, 0x8ce0, 0x0de1, self.rtex, 0);
+        } else {
+            d.glBindFramebuffer(0x8ca9, self.rfbo);
+        }
+        d.glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, 0x4000, 0x2600);
+        d.glBindFramebuffer(0x8ca9, 0);
+        d.glViewport(0, 0, w, h);
+        let [l, t, r, b] = a.place;
+        let full = a.w <= 0 || a.h <= 0 || r <= l || b <= t || (l == 0 && t == 0 && r == a.w && b == a.h);
+        if !full {
+            d.glClearColor(0., 0., 0., 1.);
+            d.glClear(0x4000);
+        }
+        let (nx0, ny0, nx1, ny1) = if full {
+            (-1., -1., 1., 1.)
+        } else {
+            (2. * l as f32 / a.w as f32 - 1., 1. - 2. * b as f32 / a.h as f32, 2. * r as f32 / a.w as f32 - 1., 1. - 2. * t as f32 / a.h as f32)
+        };
+        d.glDisable(0x0be2);
+        d.glUseProgram(self.prog);
+        d.glUniform4f(self.at, nx0, ny0, nx1, ny1);
+        d.glUniform1i(self.rot, rot as i32);
+        d.glDrawArrays(5, 0, 4);
         d.glBindTexture(0x0de1, 0);
     }
 }
@@ -458,16 +505,21 @@ pub fn present(s: &Shot, a: &Above) -> bool {
         d.lag.all = (d.lag.all.0 + 1, d.lag.all.1 + late);
         d.glDeleteSync(f);
     }
-    let [dx0, dy0, dx1, dy1] = present_rect(a.place, a.w, a.h, w, h);
+    let rot = rotation();
     d.glDisable(0x0c11); // GL_SCISSOR_TEST: never clip blit with stale scissor
-    d.glViewport(0, 0, w, h);
-    d.glBindFramebuffer(0x8ca9, 0);
-    if [dx0, dy0, dx1, dy1] != [0, 0, w, h] {
-        d.glClearColor(0., 0., 0., 1.);
-        d.glClear(0x4000);
+    if rot == 0 {
+        let [dx0, dy0, dx1, dy1] = present_rect(a.place, a.w, a.h, w, h);
+        d.glViewport(0, 0, w, h);
+        d.glBindFramebuffer(0x8ca9, 0);
+        if [dx0, dy0, dx1, dy1] != [0, 0, w, h] {
+            d.glClearColor(0., 0., 0., 1.);
+            d.glClear(0x4000);
+        }
+        d.glBlitFramebuffer(0, 0, s.w, s.h, dx0, dy0, dx1, dy1, 0x4000, if (dx1 - dx0, dy1 - dy0) == (s.w, s.h) { 0x2600 } else { 0x2601 });
+    } else {
+        s.g.over.borrow_mut().draw_rotated(d, s.w, s.h, a, w, h, rot);
     }
-    d.glBlitFramebuffer(0, 0, s.w, s.h, dx0, dy0, dx1, dy1, 0x4000, if (dx1 - dx0, dy1 - dy0) == (s.w, s.h) { 0x2600 } else { 0x2601 });
-    if a.b > a.t { s.g.over.borrow_mut().draw(d, a, w, h); }
+    if a.b > a.t { s.g.over.borrow_mut().draw(d, a, w, h, rot); }
     let psync = d.glFenceSync(0x9117, 0);
     s.sync.set(psync);
     let look = |x: i32, y: i32| { let d = card(); let mut p = [0u8; 4]; d.glBindFramebuffer(0x8ca8, 0); d.glReadPixels(x, h - 1 - y, 1, 1, 0x1908, 0x1401, p.as_mut_ptr()); u32::from_le_bytes(p) & 0xff_ffff };

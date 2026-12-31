@@ -49,13 +49,14 @@ impl Parts {
 /// What is to be copied: these parts of the device's picture, which lies at `at` in the window. `cut`: something in the window lies over it. `whole`: at once, even if
 /// it has to be scaled and that takes more memory.
 #[derive(Clone, Copy)]
-pub struct Job { pub wnd: H, pub parts: Parts, pub at: Rect, pub cut: [Rect; 2], pub whole: bool }
+pub struct Job { pub wnd: H, pub parts: Parts, pub at: Rect, pub cut: [Rect; 2], pub whole: bool, pub rot: u8 }
 
 // whoever draws may write to a sheet as long as there is no job for it, and have the rest while there is none at all (`rest`)
 static mut SHEETS: [Sheet; 2] = [Sheet::NONE; 2];
 /// The sheet with the newest picture
 static mut NOW: usize = 0;
 static mut STRIP: Sheet = Sheet::NONE;
+static mut ROT: Sheet = Sheet::NONE;
 static mut FIT: Fit = Fit::new();
 /// Memory for `Fit`, and how much
 static mut MEM: (usize, usize) = (0, 0);
@@ -185,17 +186,55 @@ pub fn cost() -> (u64, f64, f64, f64, f64) {
 }
 /// Somebody wants it at once, such as a window that has to draw itself.
 pub fn paint(dc: H, j: &Job) { rest(); unsafe { put(dc, j, NOW); GdiFlush(); } }
+pub fn rotate_pixels(src: &[u32], w: usize, h: usize, rot: u8, dst: &mut [u32]) {
+    let (rw, rh) = if rot & 1 != 0 { (h, w) } else { (w, h) };
+    debug_assert_eq!(src.len(), w * h);
+    debug_assert_eq!(dst.len(), rw * rh);
+    match rot & 3 {
+        1 => {
+            for oy in 0..rh {
+                let row = oy * rw;
+                for ox in 0..rw { dst[row + ox] = src[(h - 1 - ox) * w + oy]; }
+            }
+        }
+        2 => {
+            for oy in 0..rh {
+                let srow = (h - 1 - oy) * w;
+                let drow = oy * rw;
+                for ox in 0..rw { dst[drow + ox] = src[srow + (w - 1 - ox)]; }
+            }
+        }
+        3 => {
+            for oy in 0..rh {
+                let sx = w - 1 - oy;
+                let drow = oy * rw;
+                for ox in 0..rw { dst[drow + ox] = src[ox * w + sx]; }
+            }
+        }
+        _ => dst.copy_from_slice(src),
+    }
+}
 #[allow(static_mut_refs)]
 unsafe fn put(dc: H, j: &Job, sheet: usize) {
     let (s, a) = (&SHEETS[sheet], j.at);
     if s.px == 0 { return; }
     for c in j.cut { if c.r > c.l && c.b > c.t { ExcludeClipRect(dc, c.l, c.t, c.r, c.b); } }
     if a.r - a.l <= 0 || a.b - a.t <= 0 { return; }
-    for p in j.parts.all() { one(dc, j, sheet, p.sect(&IRect::new(0, 0, s.w, s.h))); }
+    let rot = j.rot & 3;
+    if rot != 0 {
+        let (rw, rh) = if rot & 1 != 0 { (s.h, s.w) } else { (s.w, s.h) };
+        if !ROT.size(rw, rh) { return; }
+        let src = std::slice::from_raw_parts(s.px as *const u32, (s.w * s.h) as usize);
+        let dst = std::slice::from_raw_parts_mut(ROT.px as *mut u32, (rw * rh) as usize);
+        rotate_pixels(src, s.w as usize, s.h as usize, rot, dst);
+        one_sheet(dc, j, &ROT, IRect::new(0, 0, rw, rh));
+        return;
+    }
+    for p in j.parts.all() { one_sheet(dc, j, s, p.sect(&IRect::new(0, 0, s.w, s.h))); }
 }
 #[allow(static_mut_refs)]
-unsafe fn one(dc: H, j: &Job, sheet: usize, p: IRect) {
-    let (s, a) = (&SHEETS[sheet], j.at);
+unsafe fn one_sheet(dc: H, j: &Job, s: &Sheet, p: IRect) {
+    let a = j.at;
     let (w, h, to) = (s.w, s.h, (a.r - a.l, a.b - a.t));
     if p.empty() { return; }
     if to == (w, h) { BitBlt(dc, a.l + p.l, a.t + p.t, p.w(), p.h(), s.dc, p.l, p.t, COPY); return; }
@@ -220,7 +259,40 @@ unsafe fn one(dc: H, j: &Job, sheet: usize, p: IRect) {
 const COPY: u32 = 0xcc_0020;
 /// Nothing moves any more: give the memory back.
 #[allow(static_mut_refs)]
-pub fn free() { rest(); unsafe { for s in SHEETS.iter_mut() { s.free(); } NOW = 0; STRIP.free(); if MEM.0 != 0 { VirtualFree(MEM.0, 0, 0x8000); } MEM = (0, 0); FIT = Fit::new(); } }
+pub fn free() { rest(); unsafe { for s in SHEETS.iter_mut() { s.free(); } NOW = 0; STRIP.free(); ROT.free(); if MEM.0 != 0 { VirtualFree(MEM.0, 0, 0x8000); } MEM = (0, 0); FIT = Fit::new(); } }
 /// How many bytes there are at the moment
 #[allow(static_mut_refs)]
-pub fn bytes() -> usize { unsafe { [&SHEETS[0], &SHEETS[1], &STRIP].iter().map(|s| s.w as usize * s.h as usize * 4).sum::<usize>() + MEM.1 } }
+pub fn bytes() -> usize { unsafe { [&SHEETS[0], &SHEETS[1], &STRIP, &ROT].iter().map(|s| s.w as usize * s.h as usize * 4).sum::<usize>() + MEM.1 } }
+
+#[cfg(test)]
+mod tests {
+    use super::rotate_pixels;
+
+    #[test]
+    fn rotate_pixels_90_180_270_roundtrip() {
+        let (w, h) = (3, 2);
+        // [1, 2, 3]
+        // [4, 5, 6]
+        let src = [1u32, 2, 3, 4, 5, 6];
+        let mut r90 = [0u32; 6];
+        rotate_pixels(&src, w, h, 1, &mut r90);
+        // 90 CW -> 2x3: [4,1], [5,2], [6,3]
+        assert_eq!(r90, [4, 1, 5, 2, 6, 3]);
+        let mut r180 = [0u32; 6];
+        rotate_pixels(&src, w, h, 2, &mut r180);
+        assert_eq!(r180, [6, 5, 4, 3, 2, 1]);
+        let mut r270 = [0u32; 6];
+        rotate_pixels(&src, w, h, 3, &mut r270);
+        // 270 CW -> 2x3: [3,6], [2,5], [1,4]
+        assert_eq!(r270, [3, 6, 2, 5, 1, 4]);
+        // 90 CW applied 4 times returns original
+        let mut a = [0u32; 6];
+        let mut b = [0u32; 6];
+        rotate_pixels(&r90, h, w, 1, &mut a);
+        assert_eq!(a, r180);
+        rotate_pixels(&a, w, h, 1, &mut b);
+        assert_eq!(b, r270);
+        rotate_pixels(&b, h, w, 1, &mut a);
+        assert_eq!(a, src);
+    }
+}

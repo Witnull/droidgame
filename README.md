@@ -24,6 +24,8 @@ No virtual machines. No Hyper-V or BIOS virtualization required. Like [Wine](htt
 
 https://github.com/user-attachments/assets/051a0af8-fe4a-4d04-8b74-9087cb977ffa
 
+https://github.com/user-attachments/assets/907ea136-50af-41e4-8a07-34b5498c535a
+
 </div>
 
 <table align="center">

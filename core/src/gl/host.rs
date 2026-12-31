@@ -80,7 +80,7 @@ pub fn parse_backend(v: &str) -> Option<Backend> {
     picked
 }
 pub fn select_backend(env_override: Option<Backend>, pref_vulkan: bool) -> Backend {
-    env_override.unwrap_or(if pref_vulkan { Backend::D3d11 } else { Backend::Wgl })
+    env_override.unwrap_or(if pref_vulkan { Backend::Vulkan } else { Backend::Wgl })
 }
 /// Requested host graphics backend (TINYDROID_GL overrides saved preference)
 pub fn backend() -> Backend { select_backend(env().5, VULKAN.load(Relaxed)) }
@@ -783,13 +783,6 @@ fn string(c: &mut Context, e: u32) -> u64 {
 }
 /// Names of the parts of a window, as framebuffer objects call them
 fn part(e: u32) -> u32 { match e { 0x1800 | 0x0405 | 0x0404 => 0x8ce0, 0x1801 => 0x8d00, 0x1802 => 0x8d20, _ => e } }
-fn lose(c: &mut Context, a: &A) -> u64 {
-    if (if a.u(0) == 0x8ca8 { c.fr } else { c.fd }) != 0 { return pass(c, a); }
-    let l: Vec<u32> = names(a.p(2), a.n(1)).into_iter().map(part).collect();
-    let mut b = A { i: a.i, f: a.f };
-    b.i[2] = l.as_ptr() as usize as u64;
-    pass(c, &b)
-}
 type Named = (&'static str, api::Fun);
 static KINDS: &[Named] = &kinds!["glTexParameterf", "glTexParameteri", "glTexParameterfv", "glTexParameteriv", "glGetTexParameteriv", "glGetTexParameterfv", "glGenerateMipmap", "glGetTexLevelParameteriv", "glGetTexLevelParameterfv", "glCopyTexSubImage2D"];
 static DRAWS_: &[Named] = &draws!["glDrawArrays", "glDrawElements", "glDrawRangeElements", "glDrawArraysInstanced", "glDrawElementsInstanced", "glDrawElementsBaseVertex", "glDrawRangeElementsBaseVertex", "glDrawElementsInstancedBaseVertex", "glMultiDrawArraysEXT", "glMultiDrawElementsEXT", "glDrawArraysIndirect", "glDrawElementsIndirect", "glDrawArraysInstancedBaseInstanceEXT", "glDrawElementsInstancedBaseInstanceEXT", "glDrawElementsInstancedBaseVertexBaseInstanceEXT"];
@@ -823,7 +816,7 @@ static OWN: &[Named] = &[
     ("glCheckFramebufferStatus", |c, a| { let n = if a.u(0) == 0x8ca8 { c.fr } else { c.fd }; if n == 0 { return if c.draw.is_some() { 0x8cd5 } else { 0x8219 }; } pass(c, a) }),
     ("glGetFramebufferAttachmentParameteriv", |c, a| { let n = if a.u(0) == 0x8ca8 { c.fr } else { c.fd }; if n != 0 { return pass(c, a); } let Some(s) = c.draw.as_ref().map(surf) else { return c.fail(INVALID_OPERATION) }; let (z, st) = (a.u(1) == 0x1801, a.u(1) == 0x1802); w32(a.p(3), 0, match a.u(2) { 0x8cd0 => 0x8218, 0x8212..=0x8214 => if z || st { 0 } else { 8 }, 0x8215 => if !z && !st && s.f.alpha() { 8 } else { 0 }, 0x8216 => if z && s.z { 24 } else { 0 }, 0x8217 => if st && s.st { 8 } else { 0 }, 0x8210 => 0x2601, 0x8211 => 0x8c17, _ => 0 }); 0 }),
     ("glDrawBuffers", |c, a| { if c.fd != 0 { return pass(c, a); } let l: Vec<u32> = names(a.p(1), a.n(0)).into_iter().map(part).collect(); card().glDrawBuffers(l.len() as i32, l.as_ptr()); 0 }), ("glReadBuffer", |c, a| { card().glReadBuffer(if c.fr == 0 { part(a.u(0)) } else { a.u(0) }); 0 }),
-    ("glInvalidateFramebuffer", |c, a| lose(c, a)), ("glInvalidateSubFramebuffer", |c, a| lose(c, a)),
+    ("glInvalidateFramebuffer", |_, _| 0), ("glInvalidateSubFramebuffer", |_, _| 0),
     ("glShaderSource", |c, a| {
         let (p, l) = (a.p(2), a.p(3));
         let mut s = vec![];
@@ -868,6 +861,16 @@ static OWN: &[Named] = &[
 #[cfg(test)]
 mod tests {
     use super::translate;
+
+    #[test]
+    fn invalidate_framebuffer_is_noop_in_host_table() {
+        for name in ["glInvalidateFramebuffer", "glInvalidateSubFramebuffer"] {
+            let f = super::OWN.iter().find(|x| x.0 == name).map(|x| x.1).expect("must intercept");
+            let mut ctx = super::Context::new(3);
+            assert_eq!(f(&mut ctx, &super::A::default()), 0);
+            assert_eq!(ctx.err, 0);
+        }
+    }
 
     #[test]
     fn translate_external_oes_preserves_preprocessor_balance() {

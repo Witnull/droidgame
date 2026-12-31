@@ -545,7 +545,7 @@ int Java_id_tinydroid_suite_Native_fontlist(void **env, void *cls) {
 }
 
 /** What the VM of Dart does in a debug build, and other engines that make code while they run: code is written, runs often, and is changed in place. The place that is wrong, or 0. */
-int memfd_create(const char *, unsigned), ftruncate(int, long);
+int memfd_create(const char *, unsigned), ftruncate(int, long); void *mremap(void *, u64, u64, int, ...);
 static volatile int patched;
 static int (*volatile jitted)(int);
 static unsigned *volatile spot;
@@ -638,4 +638,35 @@ int Java_id_tinydroid_suite_Native_itself(void **env, void *cls, void *large, vo
     int *q = lend(env, large, &copy); OK(q == p && !copy); returns(env, large, q, 0); back(env, large, p, 2); OK(p[0] == 1 && p[99999] == 2);
     copy = 7; q = get(env, small, &copy); OK(q && copy == 1); q[0] = 3; back(env, small, q, 2);
     return n;
+}
+
+/** A file as a database has it: four pages of it are mapped where there is no room behind them, so when they become sixteen they are somewhere else. Then the first one is given back, something else
+    comes into the middle, and the file is emptied, so that nobody can read there. Where it is; and with that once more, all of it goes. */
+long Java_id_tinydroid_suite_Native_grows(void *env, void *cls, void *path, long was) {
+    if (was) return munmap((void *)was, 65536);
+    int fd = open((*(const char *(***)(void *, void *, void *))env)[169](env, path, 0), 0102, 0600); char *room = mmap(0, 65536, 0, 0x22, -1, 0), *a, *b;
+    if (fd < 0 || room == (void *)-1 || ftruncate(fd, 65536) || (a = mmap(room, 16384, 1, 0x11, fd, 0)) != room) return -1;
+    if ((b = mremap(a, 16384, 65536, 1)) == (void *)-1 || b == a) return -2;
+    if (munmap(b, 4096) || mmap(b + 16384, 4096, 3, 0x32, -1, 0) != b + 16384 || ftruncate(fd, 0)) return -3;
+    munmap(room + 16384, 49152); close(fd); return (long)b;
+}
+
+static void string_v(void **env, void *s, void *k, void *m, ...) { __builtin_va_list v; __builtin_va_start(v, m); ((void (*)(void *, void *, void *, void *, __builtin_va_list))((void **)*env)[92])(env, s, k, m, v); __builtin_va_end(v); }
+/** A string by AllocObject and its constructor. how: 0 to 2 the three ways to hand over arguments, 3 as a virtual call, 4 by a global reference */
+void *Java_id_tinydroid_suite_Native_string(void **env, void *cls, int how, void *bytes, void *charset) {
+#define J(n) ((void *)((void **)*env)[n])
+    void *k = ((void *(*)(void *, const char *))J(6))(env, "java/lang/String"), *m = ((void *(*)(void *, void *, const char *, const char *))J(33))(env, k, "<init>", "([BLjava/lang/String;)V");
+    void *s = ((void *(*)(void *, void *))J(27))(env, k), *l = s;
+    if (how == 4) s = ((void *(*)(void *, void *))J(21))(env, l);
+    void *a[2] = { bytes, charset };
+    if (how == 2) ((void (*)(void *, void *, void *, void *, void *))J(93))(env, s, k, m, a);
+    else if (how == 3) ((void (*)(void *, void *, void *, ...))J(61))(env, s, m, bytes, charset);
+    else if (how == 1) string_v(env, s, k, m, bytes, charset);
+    else ((void (*)(void *, void *, void *, void *, ...))J(91))(env, s, k, m, bytes, charset);
+    if (how < 4) return s;
+    // the first reference still stands for the empty one
+    if (((unsigned char (*)(void *))J(228))(env)) return 0;
+    void *r = ((int (*)(void *, void *))J(164))(env, l) ? 0 : ((void *(*)(void *, void *))J(25))(env, s);
+    ((void (*)(void *, void *))J(22))(env, s);
+    return r;
 }

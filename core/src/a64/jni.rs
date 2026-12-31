@@ -39,7 +39,7 @@ pub fn deref(vm: &Vm, c: &Ctx, h: u64) -> Ref {
     let i = (h >> 3) as usize;
     match h & 7 { LOCAL => c.locals.get(i).copied().unwrap_or(0), GLOBAL => vm.globals[place(vm, h)], WEAK => { let w = vm.globals[place(vm, h)]; if w == 0 { 0 } else { vm.heap.r32(w, vm.heap.referent_off) } } _ => 0 }
 }
-/// Method and field ids point at a small record, in case somebody looks inside.
+/// Method ids point at a zeroed record: 48 bytes normally, or 400 (50 qwords, 16-byte aligned) once native code has asked for Executable.artMethod.
 fn mid(vm: &mut Vm, m: MethodId) -> u64 {
     let p = vm.proc();
     if let Some(a) = p.mids.get(&m) { return *a; }
@@ -199,6 +199,8 @@ fn field(vm: &mut Vm, c: &mut Ctx, t: u8, set: bool, st: bool) -> NRes {
         if t == b'J' && c.cpu.x[2] == vm.proc().art_method {
             if let Some(m) = vm.proc().mids.iter().find(|(_, a)| **a == v).map(|(m, _)| *m) {
                 if m < vm.methods.len() { vm.store(o, f.off(), ty, m as u64 + 1); }
+            } else {
+                vm.log(5, "jni", &format!("ignoring SetLongField on Executable.artMethod with unknown id {v:#x}"));
             }
             return Ok(0);
         }
@@ -510,10 +512,12 @@ fn dynamic(base: u64) -> impl Iterator<Item = (u64, u64)> {
 /// This library, and those of the app that it needs, and those that these need
 fn needed(vm: &mut Vm, base: u64, realm: u16) -> Vec<u64> {
     let names = |b: u64, tag: u64| -> Vec<String> { let s = dynamic(b).find(|x| x.0 == 5).map_or(0, |x| x.1); dynamic(b).filter(|x| x.0 == tag).map(|x| unsafe { cstr(b + s + x.1) }).collect() };
-    // somebody may look at such a file without loading it: then its dynamic section is not where it says
     let maps = &vm.proc().maps;
-    let loaded = |b: u64, f: &str| { let d = section(b); let mine = |k: i32| maps.iter().any(|m| m.2 == f && m.4 & k != 0 && (k == 4 && m.0 >= b || m.0 <= d && d < m.1)); mine(1) && mine(4) };
-    let there: Vec<(String, u64)> = maps.iter().filter(|m| m.5 == realm && m.2.starts_with("/data/") && m.4 & 1 != 0 && r32(m.0) == 0x464c_457f && loaded(m.0, &m.2))
+    // (files without code are not even looked at: a database may have become shorter than what is mapped of it)
+    let code = |b: u64, f: &str| maps.iter().any(|m| m.2 == f && m.4 & 4 != 0 && m.0 >= b);
+    // somebody may look at such a file without loading it: then its dynamic section is not where it says
+    let loaded = |b: u64, f: &str| { let d = section(b); maps.iter().any(|m| m.2 == f && m.4 & 1 != 0 && m.0 <= d && d < m.1) };
+    let there: Vec<(String, u64)> = maps.iter().filter(|m| m.5 == realm && m.2.starts_with("/data/") && m.4 & 1 != 0 && code(m.0, &m.2) && r32(m.0) == 0x464c_457f && loaded(m.0, &m.2))
         .map(|m| (names(m.0, 14).pop().unwrap_or_else(|| m.2.rsplit('/').next().unwrap_or("").to_string()), m.0)).collect();
     let (mut l, mut i) = (vec![base], 0);
     while i < l.len() { for n in names(l[i], 1) { if let Some(x) = there.iter().find(|x| x.0 == n) { if !l.contains(&x.1) { l.push(x.1); } } } i += 1; }

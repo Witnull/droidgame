@@ -333,7 +333,7 @@ impl Machine {
             ("ro.product.first_api_level", "30"), ("ro.build.id", "TINYDROID"), ("ro.build.display.id", "Tinydroid"), ("ro.build.type", "user"), ("ro.build.tags", "release-keys"), ("ro.build.user", "tinydroid"), ("ro.build.host", "tinydroid"), ("ro.build.date.utc", "1633046400"), ("ro.build.fingerprint", "tinydroid/tinydroid/tinydroid:11/TINYDROID/1:user/release-keys"),
             ("ro.product.brand", "Tinydroid"), ("ro.product.manufacturer", "Tinydroid"), ("ro.product.model", "Tinydroid"), ("ro.product.name", "tinydroid"), ("ro.product.device", "tinydroid"), ("ro.product.board", "tinydroid"), ("ro.board.platform", "tinydroid"), ("ro.hardware", "tinydroid"), ("ro.bootloader", "none"), ("ro.serialno", "unknown"),
             ("tinydroid.net", if c.net { "true" } else { "false" }), ("ro.product.cpu.abi", "arm64-v8a"), ("ro.product.cpu.abilist", "arm64-v8a"), ("ro.product.cpu.abilist64", "arm64-v8a"), ("ro.product.cpu.abilist32", ""), ("ro.config.low_ram", "true"), ("ro.debuggable", "0"), ("ro.secure", "1"), ("ro.opengles.version", "196608"), ("ro.zygote", "none"),
-            /* what an installer writes goes straight into the file */ ("fw.revocable_fd", "true"), ("dalvik.vm.heapsize", "256m"), ("dalvik.vm.heapgrowthlimit", "128m"), ("persist.sys.timezone", &zone), ("persist.sys.locale", locale), ("tinydroid.locales", &locales), ("tinydroid.hours", match c.hours { Some(true) => "24", Some(false) => "12", None => "" }), ("ro.product.locale", locale), ("sys.boot_completed", "1"), ("dev.bootcomplete", "1"), ("init.svc.bootanim", "stopped"), ("debug.force_rtl", "false"), ("persist.debug.new_insets", "2"), ("persist.sys.strictmode.disable", "true"), ("debug.hwui.render_dirty_regions", "true"),
+            /* what an installer writes goes straight into the file */ ("fw.revocable_fd", "true"), ("dalvik.vm.heapsize", "256m"), ("dalvik.vm.heapgrowthlimit", "128m"), ("persist.sys.timezone", &zone), ("persist.sys.locale", locale), ("tinydroid.locales", &locales), ("tinydroid.budget", &c.budget_mb.to_string()), ("tinydroid.hours", match c.hours { Some(true) => "24", Some(false) => "12", None => "" }), ("ro.product.locale", locale), ("sys.boot_completed", "1"), ("dev.bootcomplete", "1"), ("init.svc.bootanim", "stopped"), ("debug.force_rtl", "false"), ("persist.debug.new_insets", "2"), ("persist.sys.strictmode.disable", "true"), ("debug.hwui.render_dirty_regions", "true"),
         ] { crate::fw::os::set_prop(&mut vm, k, v); }
         for (k, v) in [("ro.sf.lcd_density", c.dpi.to_string()), ("qemu.sf.lcd_density", c.dpi.to_string())] { crate::fw::os::set_prop(&mut vm, k, &v); }
         if let Some(mcc) = MCC.split(' ').find(|m| m[..2] == c.sim).map(|m| &m[2..]) {
@@ -488,6 +488,8 @@ impl Machine {
     pub fn expose(&mut self, r: IRect) { let s = &mut self.vm.ext.fw.screen; s.damage = s.damage.union(&r.sect(&IRect::new(0, 0, s.w, s.h))); crate::fw::view::rt_schedule(&mut self.vm); }
     /// All pixels of the screen as 0xAABBGGRR. Asks for them the first time; they come with the next picture.
     pub fn grab(&mut self) -> Option<Vec<u32>> { crate::fw::view::grab(&mut self.vm) }
+    /// Why a window is black there, if one is
+    pub fn veiled(&self) -> Option<String> { crate::fw::view::veiled(&self.vm) }
     pub fn events(&mut self) -> Vec<Event> {
         if self.vm.ext.fw.cmds.iter().any(|c| c.starts_with("crash")) { for l in self.vm.ext.files.trail.take() { self.vm.log(6, "before", &l); } }
         std::mem::take(&mut self.vm.ext.fw.cmds).into_iter().map(|c| {

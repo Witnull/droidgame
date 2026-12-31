@@ -16,10 +16,14 @@ import static id.tinydroid.suite.Suite.eq;
 /** ImageReader, HardwareBuffer and shared memory: pictures that an app takes out of a surface by itself. */
 final class Surfaces {
     static native int box(Bitmap b);
+    static native int kinds();
+    static native int images();
     static native int points(android.graphics.Path p);
+    static native int artMethod(java.lang.reflect.Method m, java.lang.reflect.Field f);
     static native int letters(boolean asian);
     static native int nativeImage(HardwareBuffer h, SharedMemory m, byte[] png, Object[] back);
     static native int video(Surface s, int w, int h, int n, int format);
+    static native int smaller(Surface s, int w, int h);
     static final int RED = 0xffff0000, GREEN = 0xff00ff00, BLUE = 0xff0000ff;
     static final long GPU = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_CPU_WRITE_OFTEN;
     static int rgba(Image.Plane p, int x, int y) { int o = y * p.getRowStride() + x * p.getPixelStride(); ByteBuffer b = p.getBuffer(); return (b.get(o + 3) & 255) << 24 | (b.get(o) & 255) << 16 | (b.get(o + 1) & 255) << 8 | b.get(o + 2) & 255; }
@@ -71,16 +75,27 @@ final class Surfaces {
         s.test("shared memory", () -> {
             SharedMemory m = SharedMemory.create("attempt", 5000); eq(m.getSize(), 5000); ByteBuffer a = m.mapReadWrite(), b = m.mapReadWrite(); eq(a.capacity(), 5000); a.put(0, (byte) 7); a.putInt(4000, 0x12345678); eq(b.get(0), (byte) 7); eq(b.getInt(4000), 0x12345678);
             Bundle k = new Bundle(); k.putParcelable("m", m); Parcel p = Parcel.obtain(); p.writeBundle(k); p.setDataPosition(0); SharedMemory o = p.readBundle(getClass0()).getParcelable("m"); p.recycle(); eq(o.getSize(), 5000); eq(o.mapReadOnly().get(0), (byte) 7);
-            eq(m.setProtect(android.system.OsConstants.PROT_READ), true); try { m.mapReadWrite(); throw new AssertionError("written all the same"); } catch (ErrnoException e) { } ByteBuffer c = m.mapReadOnly(); a.put(1, (byte) 8); eq(c.get(1), (byte) 8); eq(c.isReadOnly(), true); SharedMemory.unmap(a); SharedMemory.unmap(b); SharedMemory.unmap(c); m.close(); o.close(); try { m.mapReadOnly(); throw new AssertionError("closed"); } catch (IllegalStateException e) { }
+            eq(m.setProtect(android.system.OsConstants.PROT_READ), true); try { m.mapReadWrite(); throw new AssertionError("written all the same"); } catch (ErrnoException e) { eq(e.errno, android.system.OsConstants.EPERM); } eq(m.setProtect(android.system.OsConstants.PROT_READ | android.system.OsConstants.PROT_WRITE), false); ByteBuffer c = m.mapReadOnly(); a.put(1, (byte) 8); eq(c.get(1), (byte) 8); eq(c.isReadOnly(), true); SharedMemory.unmap(a); SharedMemory.unmap(b); SharedMemory.unmap(c); m.close(); o.close(); try { m.mapReadOnly(); throw new AssertionError("closed"); } catch (IllegalStateException e) { }
             MemoryFile f = new MemoryFile("x", 300); f.writeBytes(new byte[] { 1, 2, 3 }, 0, 290, 3); byte[] d = new byte[10]; eq(f.readBytes(d, 290, 0, 10), 10); eq(Arrays.toString(d), "[1, 2, 3, 0, 0, 0, 0, 0, 0, 0]"); eq(f.length(), 300); try (InputStream i = f.getInputStream()) { eq(Suite.all(i).length, 300); } f.close();
+            // a picture is read from it as from a file, although the file says that it has no size
+            byte[] g = Bitmaps.pack(Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888), Bitmap.CompressFormat.PNG, 100); f = new MemoryFile("y", g.length); f.writeBytes(g, 0, 0, g.length); FileDescriptor t = (FileDescriptor) MemoryFile.class.getMethod("getFileDescriptor").invoke(f);
+            android.system.StructStat z = android.system.Os.fstat(t); eq(android.system.OsConstants.S_ISCHR(z.st_mode) + " " + z.st_size + " " + (z.st_rdev == android.system.Os.stat("/dev/ashmem").st_rdev), "true 0 true"); eq(BitmapFactory.decodeFileDescriptor(t).getWidth(), 3); f.close();
         });
+        if (Surfaces.class.getClassLoader().getResource("lib/arm64-v8a/libsurfaces.so") != null) s.test("which kind of shared memory it is", () -> { System.loadLibrary("surfaces"); eq(kinds(), 0); });
         if (Surfaces.class.getClassLoader().getResource("lib/arm64-v8a/libsurfaces.so") != null) s.test("native pictures", () -> {
             System.loadLibrary("surfaces"); Bitmap q = Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888); q.setPixel(1, 0, RED); HardwareBuffer h; ImageReader r = ImageReader.newInstance(4, 2, PixelFormat.RGBA_8888, 1); Canvas c = r.getSurface().lockCanvas(null); c.drawBitmap(q, 0, 0, null); r.getSurface().unlockCanvasAndPost(c); Image i = next(r); h = i.getHardwareBuffer();
             SharedMemory m = SharedMemory.create("pal", 5000); ByteBuffer b = m.mapReadWrite(); b.put(new byte[] { 1, 2, 3 }); Bitmap z = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888); z.setPixels(new int[] { RED, GREEN, BLUE, 0x80ffffff, 0x80ffffff, 0x80ffffff }, 0, 3, 0, 0, 3, 2); Object[] back = new HardwareBuffer[1];
             Gl.open(2); eq(nativeImage(h, m, Bitmaps.pack(z, Bitmap.CompressFormat.PNG, 100), back), 0); Gl.close(); eq(b.get(4999), (byte) 42); eq(rgba(i.getPlanes()[0], 1, 0), GREEN); HardwareBuffer o = (HardwareBuffer) back[0]; eq(o.getWidth() + "x" + o.getHeight(), "16x8"); eq(Bitmap.wrapHardwareBuffer(o, null).copy(Bitmap.Config.ARGB_8888, false).getPixel(3, 4), 0xff308000); r.close();
         });
+        if (Surfaces.class.getClassLoader().getResource("lib/arm64-v8a/libsurfaces.so") != null) s.test("textures that share an image", () -> { System.loadLibrary("surfaces"); Gl.open(2); eq(images(), 0); Gl.close(); });
         if (Surfaces.class.getClassLoader().getResource("lib/arm64-v8a/libsurfaces.so") != null) s.test("a path that native code walks along", () -> {
             System.loadLibrary("surfaces"); android.graphics.Path p = new android.graphics.Path(); p.lineTo(9, 9); eq(points(p) != 0, true); p.rewind(); p.moveTo(1, 2); p.lineTo(3, 4); p.quadTo(5, 6, 7, 8); p.cubicTo(9, 10, 11, 12, 13, 14); p.close(); eq(points(p), 0);
+        });
+        if (Surfaces.class.getClassLoader().getResource("lib/arm64-v8a/libsurfaces.so") != null) s.test("Executable.artMethod over JNI", () -> {
+            System.loadLibrary("surfaces");
+            java.lang.reflect.Method m = Surfaces.class.getDeclaredMethod("kinds");
+            java.lang.reflect.Field f = java.lang.reflect.Executable.class.getDeclaredField("artMethod");
+            eq(artMethod(m, f), 0);
         });
         if (Surfaces.class.getClassLoader().getResource("lib/arm64-v8a/libletters.so") != null) s.test("fonts for native code", () -> {
             System.loadLibrary("letters"); eq(letters(Arrays.asList(new File("/system/fonts").list()).contains("NotoSansCJK-Regular.ttc")), 0);
@@ -101,6 +116,8 @@ final class Surfaces {
                 eq(video(o, z[0], z[1], 5, f), 0); x.updateTexImage(); Gl.outer(x); /* small and in 16 bits now that the player is gone */ Gl.near(Gl.pixel(30, 20), 0xf16649ff, 8);
             }
             for (int f : new int[] { PixelFormat.RGBX_8888, PixelFormat.RGBA_1010102 }) { eq(video(o, 64, 48, 1, f), 0); x.updateTexImage(); Gl.outer(x); Gl.near(Gl.pixel(30, 20), 0xff8040ff, 1); }
+            // a game that draws smaller pictures than its window is
+            x.setDefaultBufferSize(192, 108); eq(smaller(o, 128, 72), 0);
             o.release(); x.release(); Gl.close();
         });
     }

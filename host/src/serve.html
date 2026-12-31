@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="[[en]]"><head><meta charset="utf-8"><title>Tinydroid</title><meta name="viewport" content="width=device-width">
+<html lang="[[en]]"><head><meta charset="utf-8"><title>Tinydroid</title><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:8px;background:#0b1220;color:#dbe7ff;font:13px/1.4 system-ui,sans-serif}
 #p{display:grid;grid-template-columns:auto 36px;grid-template-rows:auto 32px;background:#0a0f1c;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px #263245,0 24px 48px -16px #020612;transition:grid-template-columns .15s cubic-bezier(.2,.8,.2,1)}
@@ -52,8 +52,8 @@ const hear = d => {
   const s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(heard); heard += n / 48000;
 };
 function open() {
-  ws = new WebSocket('ws://' + location.host + '/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = () => ac && say('sound');
-  ws.onclose = () => { $('m').textContent = `[[Disconnected, trying again]]`; setTimeout(open, 400); };
+  ws = new WebSocket('ws://' + location.host + '/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = () => { if (ac) say('sound'); resetPad(); resumePad(); };
+  ws.onclose = () => { resetPad(); $('m').textContent = `[[Disconnected, trying again]]`; setTimeout(open, 400); };
   ws.addEventListener('message', e => { if (typeof e.data === 'string' && e.data.startsWith('url http') && confirm(`[[An app wants to open this page in the browser:]]\n\n` + e.data.slice(4, 304))) window.open(e.data.slice(4), '_blank', 'noopener'); });
   ws.onmessage = e => {
     if (typeof e.data === 'string') { const [k, ...r] = e.data.split(' '), v = r.join(' '); if (k === 'mem') $('m').textContent = v; else if (k === 'fps') $('f').value = v; else if (k === 'language') location.reload(); else if (k === 'more') more && more(); else if (k === 'typing') { typing = v === '1'; half = false; $('t').value = last = ''; $('t').blur(); (typing ? $('t') : c).focus(); } else if (k === 'caret') place(v.split(' ').map(Number)); else if (k === 'keyboard' && v === '1') { $('t').value = last = ''; $('t').focus(); } else if (k === 'keyboard' && !typing) c.focus(); return; }
@@ -87,12 +87,15 @@ c.onmousedown = e => { if (typing) e.preventDefault(); };
 c.onpointerdown = e => { if (e.button) return; if (half) { $('t').blur(); $('t').focus(); } listen(); down = true; tapped = at(e).split(' ').map(Number); c.setPointerCapture(e.pointerId); say('t 0 ' + at(e)); };
 c.onpointermove = e => down && say('t 2 ' + at(e));
 c.onpointerup = e => { if (down) { down = false; say('t 1 ' + at(e)); } };
+c.onpointercancel = e => { if (down) { down = false; say('t 3 ' + at(e)); } };
 c.oncontextmenu = e => { e.preventDefault(); key(4); };
 // Chrome counts a wheel in pixels, Firefox in lines: one notch is 100 there and 3 here, so lines and pages are made pixels first
 c.addEventListener('wheel', e => { e.preventDefault(); const k = [1, 33, 400][e.deltaMode] || 1, far = d => -Math.max(-120, Math.min(120, d * k)) * 1.4; say(`w ${at(e)} ${far(e.deltaX)} ${far(e.deltaY)} ${+((Math.abs(e.deltaY) + Math.abs(e.deltaX)) * k >= 50)}`); }, { passive: false });
+/* gamepad */
+const { start: resumePad, reset: resetPad } = gamepad(c, (a, k) => say(`k ${a} ${k} 0`));
 const key = (k, m) => { say(`k 0 ${k} ${m || 0}`); say(`k 1 ${k} ${m || 0}`); };
 for (const b of document.querySelectorAll('[data-k]')) b.onclick = () => key(+b.dataset.k);
-const K = { Backspace: 67, Enter: 66, Tab: 61, Escape: 4, ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Delete: 112, Home: 122, End: 123 };
+const K = { Backspace: 67, Enter: 66, Tab: 61, Escape: 4, ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Delete: 112, Home: 122, End: 123, PageUp: 92, PageDown: 93 };
 // without a text to write, letters are the keys of a keyboard as well, as games want them: by what stands on the key, as in a window, and by its place where that is no letter of ours
 const G = { Space: 62, ShiftLeft: 59, ShiftRight: 60, ControlLeft: 113 };
 const code = e => {
@@ -124,6 +127,6 @@ $('t').addEventListener('compositionupdate', e => { if (half) say('c ' + e.data)
 $('t').addEventListener('compositionend', e => { if (!half) return; half = false; say((e.data ? 'x ' : 'c ') + e.data); $('t').value = last = ''; });
 $('t').addEventListener('input', e => { if (half || e.isComposing) return; const v = $('t').value; let i = 0; while (i < v.length && v[i] === last[i]) i++; for (let k = last.length; k > i; k--) key(67); if (v.length > i) say('x ' + v.slice(i)); last = v; });
 $('f').onchange = () => { say('fps ' + $('f').value); c.focus(); };
-$('kb').onclick = () => { $('t').value = last = ''; $('t').focus(); };
+$('kb').onclick = () => { $('t').value = last = ''; $('t').focus({ preventScroll: true }); };
 open();
 </script></body></html>

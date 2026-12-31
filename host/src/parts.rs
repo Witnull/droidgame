@@ -1,4 +1,4 @@
-//! Apps that come in several pieces: archives (.xapk, .apks, .apkm, .zip) and folders with base.apk and split_*.apk.
+//! Apps that come in several pieces: archives (.xapk, .apks, .apkm, .apk+, .zip) and folders with base.apk and split_*.apk.
 //! What is in them is the business of java/tinydroid/Bundles.java; here it is only about recognising them.
 use std::io::{Read, Seek, SeekFrom};
 

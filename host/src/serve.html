@@ -18,6 +18,11 @@ canvas.lie{height:auto;width:min(calc(100vw - 84px),calc((100vh - 96px) * var(--
 #k button,#rt button{width:28px;height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:7px;background:none;color:#dbe7ff;cursor:pointer;transition:background .12s ease,color .12s ease,transform .1s ease}
 #k button{width:48px;height:26px}#k button:hover,#rt button:hover{background:#243a5c;color:#fff}#k button:active,#rt button:active{background:#304d7a;transform:scale(.94)}#rt button.off{color:#66758f}
 #k svg,#rt svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#vw{position:relative;display:grid;place-items:center}
+#vp{position:absolute;right:38px;top:50%;transform:translateY(-50%);display:none;flex-direction:column;align-items:center;gap:6px;padding:8px 6px;width:40px;background:#0d1424;border:1px solid #263245;border-radius:10px;box-shadow:0 8px 24px #020612cc;z-index:5}
+#vp.open{display:flex}
+#vp span{font-size:11px;color:#dbe7ff;font-variant-numeric:tabular-nums;user-select:none}
+#vol{writing-mode:vertical-lr;direction:rtl;width:22px;height:108px;margin:0;accent-color:#50d860;cursor:pointer}
 #s{display:flex;align-items:center;gap:10px;color:#9fb4d8;font-size:12px}#s select{padding:3px 7px;border:1px solid #2c4373;border-radius:6px;background:#12203d;color:#fff;font:inherit}#s label{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none}#t,#fi{position:fixed;width:240px;padding:0;border:0;font-size:16px;opacity:0;pointer-events:none}
 </style></head><body>
 <div id="p"><canvas id="c" tabindex="0"></canvas><input id="t" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="[[Keyboard]]"><input id="fi" type="file" accept=".apk,.xapk,.apks,.apkm,.apk+">
@@ -28,7 +33,10 @@ canvas.lie{height:auto;width:min(calc(100vw - 84px),calc((100vh - 96px) * var(--
   <button id="km" title="Keymap (Ctrl+Shift+F9)"><svg viewBox="0 0 24 24"><line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5"/></svg></button>
   <button id="r" title="[[Rotate]]"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
   <button id="kb" title="[[Keyboard]]"><svg viewBox="0 0 24 24"><path d="M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg></button>
-  <button id="mu" title="Mute / Unmute"><svg viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></button>
+  <div id="vw">
+    <button id="mu" title="Volume (right-click to mute)"><svg viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg></button>
+    <div id="vp"><span id="vpct">100%</span><input id="vol" type="range" min="0" max="100" value="100" aria-label="Volume"><button id="mtog" title="Mute / Unmute"></button></div>
+  </div>
   <button id="sh" title="Screenshot"><svg viewBox="0 0 24 24"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></svg></button><hr>
   <button id="mt" title="[[Show FPS]]"><svg viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></button>
   <button id="w" title="[[Full screen]]"><svg viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg></button>
@@ -42,14 +50,14 @@ canvas.lie{height:auto;width:min(calc(100vw - 84px),calc((100vh - 96px) * var(--
 const $ = i => document.getElementById(i), c = $('c'), g = c.getContext('2d', { alpha: false });
 let ws, img, px, down = false, last = '', typing = false, half = false;
 const say = m => ws.readyState === 1 && ws.send(m);
-let ac, heard = 0, muted = false;
-const listen = () => { if (!ac) { ac = new AudioContext({ sampleRate: 48000 }); say('sound'); } if (ac.state === 'suspended') ac.resume(); };
+let ac, gain, heard = 0, vol = Math.max(0, Math.min(100, +(localStorage.getItem('td_vol') ?? 100))), lastVol = vol || 100, muted = localStorage.getItem('td_muted') === '1';
+const listen = () => { if (!ac) { ac = new AudioContext({ sampleRate: 48000 }); gain = ac.createGain(); gain.gain.value = muted ? 0 : vol / 100; gain.connect(ac.destination); say('sound'); } if (ac.state === 'suspended') ac.resume(); };
 const hear = d => {
-  if (muted || !ac || ac.state !== 'running') return;
+  if (muted || !vol || !ac || ac.state !== 'running') return;
   const n = d.length / 2, b = ac.createBuffer(2, n, 48000), l = b.getChannelData(0), r = b.getChannelData(1), t = ac.currentTime;
   for (let i = 0; i < n; i++) { l[i] = d[2 * i] / 32768; r[i] = d[2 * i + 1] / 32768; }
   if (heard < t + .01) heard = t + .06; else if (heard > t + .4) return;
-  const s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(heard); heard += n / 48000;
+  const s = ac.createBufferSource(); s.buffer = b; s.connect(gain); s.start(heard); heard += n / 48000;
 };
 function open() {
   ws = new WebSocket('ws://' + location.host + '/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = () => { if (ac) say('sound'); resetPad(); resumePad(); };
@@ -118,7 +126,25 @@ $('sess').onclick = () => window.open('http://localhost:9100/', '_blank', 'noope
 $('apk').onclick = () => $('fi').click();
 $('fi').onchange = async e => { for (const f of [...e.target.files]) await put(f); e.target.value = ''; };
 $('km').onclick = () => { key(139, 0x3001); c.focus(); };
-$('mu').onclick = () => { muted = !muted; $('mu').classList.toggle('off', muted); $('mu').innerHTML = muted ? '<svg viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>'; c.focus(); };
+const ICO_ON = '<svg viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></svg>';
+const ICO_OFF = '<svg viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>';
+const syncVol = () => {
+  const eff = muted ? 0 : vol;
+  if (gain) gain.gain.value = eff / 100;
+  $('vol').value = eff; $('vpct').textContent = eff + '%';
+  $('mu').classList.toggle('off', eff === 0); $('mu').innerHTML = eff === 0 ? ICO_OFF : ICO_ON;
+  $('mu').title = eff === 0 ? 'Volume: Muted (right-click to unmute)' : `Volume: ${eff}% (right-click to mute)`;
+  $('mtog').classList.toggle('off', eff === 0); $('mtog').innerHTML = eff === 0 ? ICO_OFF : ICO_ON;
+  try { localStorage.setItem('td_vol', String(vol)); localStorage.setItem('td_muted', muted ? '1' : '0'); } catch {}
+};
+const toggleMute = () => { if (muted || vol === 0) { muted = false; vol = vol || lastVol || 50; } else { lastVol = vol; muted = true; } syncVol(); };
+$('mu').onclick = e => { e.stopPropagation(); $('vp').classList.toggle('open'); };
+$('mu').oncontextmenu = e => { e.preventDefault(); toggleMute(); };
+$('mtog').onclick = e => { e.stopPropagation(); toggleMute(); };
+$('vol').oninput = e => { vol = +e.target.value; muted = vol === 0; if (vol > 0) lastVol = vol; syncVol(); };
+$('vw').addEventListener('wheel', e => { e.preventDefault(); const b = muted ? 0 : vol; vol = Math.max(0, Math.min(100, b + (e.deltaY < 0 ? 5 : -5))); muted = vol === 0; if (vol > 0) lastVol = vol; syncVol(); }, { passive: false });
+document.addEventListener('click', e => { if (!$('vw').contains(e.target)) $('vp').classList.remove('open'); });
+syncVol();
 $('sh').onclick = () => { const a = document.createElement('a'); a.download = 'tinydroid-shot.png'; a.href = c.toDataURL('image/png'); a.click(); c.focus(); };
 $('mt').onclick = () => { say('meter'); c.focus(); };
 $('an').onchange = () => $('p').classList.toggle('no-anim', !$('an').checked);

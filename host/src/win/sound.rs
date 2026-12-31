@@ -1,7 +1,19 @@
 //! The speaker: eight pieces of 20 ms go round. winmm is loaded with the first sound and does
 //! not cost anything before.
 use super::api::*;
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::SeqCst};
+static VOL: AtomicU8 = AtomicU8::new(100);
+pub fn set_volume(v: u8) { VOL.store(v.min(100), SeqCst); }
+pub fn volume() -> u8 { VOL.load(SeqCst).min(100) }
+pub fn scale_pcm(pcm: &[i16], vol: u8, out: &mut Vec<i16>) {
+    let v = vol.min(100) as i32;
+    if v == 0 { return; }
+    if v == 100 { out.extend_from_slice(pcm); return; }
+    out.reserve(pcm.len());
+    for &s in pcm {
+        out.push(((s as i32 * v) / 100).clamp(i16::MIN as i32, i16::MAX as i32) as i16);
+    }
+}
 const N: usize = 8;
 const FRAMES: usize = 960;
 #[repr(C)] struct Format { tag: u16, ch: u16, rate: u32, bytes: u32, align: u16, bits: u16, more: u16 }
@@ -78,6 +90,15 @@ impl Out {
 #[allow(static_mut_refs)]
 pub fn play(pcm: &[i16]) {
     unsafe {
+        let vol = volume();
+        if vol == 0 {
+            LEFT.clear();
+            if let Some(o) = OUT.as_mut() {
+                o.quiet += pcm.len() as u32 / 2;
+                if o.quiet > 48000 * 5 { if let Some(o) = OUT.take() { o.stop(); } }
+            }
+            return;
+        }
         let silent = pcm.iter().all(|v| *v == 0);
         if OUT.is_none() {
             // a computer without a speaker is asked again now and then
@@ -93,7 +114,7 @@ pub fn play(pcm: &[i16]) {
         let o = OUT.as_mut().unwrap();
         o.quiet = if silent { o.quiet + pcm.len() as u32 / 2 } else { 0 };
         if o.quiet > 48000 * 5 { LEFT.clear(); if let Some(o) = OUT.take() { o.stop(); } return; }
-        LEFT.extend_from_slice(pcm);
+        scale_pcm(pcm, vol, &mut LEFT);
         // it ran dry: a little silence first, so that the next pieces have time to arrive
         let mut ok = true;
         if (0..N).all(|i| o.free(i)) && LEFT.len() >= FRAMES * 2 { ok = o.play(None) && o.play(None); }
@@ -111,3 +132,36 @@ pub fn state() -> Option<(usize, usize)> { let st = STEP.load(SeqCst); if st == 
 /// This process ends: Windows closes everything, but nothing is to be heard any more.
 #[allow(static_mut_refs)]
 pub fn stop() { unsafe { if let Some(o) = OUT.take() { o.stop(); } } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pcm_volume_scaling_properties() {
+        let samples: Vec<i16> = [i16::MIN, -16384, -1000, -1, 0, 1, 1000, 16384, i16::MAX].into();
+        let mut out = Vec::new();
+        scale_pcm(&samples, 0, &mut out);
+        assert!(out.is_empty());
+
+        scale_pcm(&samples, 100, &mut out);
+        assert_eq!(out, samples);
+
+        let mut prev = vec![0i16; samples.len()];
+        for v in 1..=100u8 {
+            let mut cur = Vec::new();
+            scale_pcm(&samples, v, &mut cur);
+            assert_eq!(cur.len(), samples.len());
+            for i in 0..samples.len() {
+                assert!(cur[i].unsigned_abs() >= prev[i].unsigned_abs(), "non-monotonic at v={v} idx={i}");
+                if samples[i] > 0 { assert!(cur[i] >= 0); }
+                if samples[i] < 0 { assert!(cur[i] <= 0); }
+                if samples[i] == 0 { assert_eq!(cur[i], 0); }
+            }
+            prev = cur;
+        }
+        let mut clamped = Vec::new();
+        scale_pcm(&samples, 255, &mut clamped);
+        assert_eq!(clamped, samples);
+    }
+}

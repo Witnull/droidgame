@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
-pub enum Ask { Install(String), Say(String), Link(String), Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Mute, Shot, Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), OpenManager, ChangeHome, Close }
+pub enum Ask { Install(String), Say(String), Link(String), Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Volume(u8, bool), Shot, Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), OpenManager, ChangeHome, Close }
 enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, side: i32, client: (i32, i32), at: Rect,
     input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
     whole: bool, need: Option<Instant>, came: Option<Instant>, alone: Option<Instant>, parts: carry::Parts, again: Rect,
     when: i64, about: bool,
-    net: bool, muted: bool, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, session: String, fps: u32, shown: bool, old: H, font: H, leaving: bool, modal: bool, busy: bool,
+    net: bool, muted: bool, vol: u8, last_vol: u8, vol_wnd: H, vol_drag: bool, vol_hover_mute: bool, vol_closed: Option<Instant>, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, session: String, fps: u32, shown: bool, old: H, font: H, leaving: bool, modal: bool, busy: bool,
     turn: Option<*mut dyn FnMut() -> u64>, helper: H, first: Option<Instant>, drawn: bool, next: H,
     place: Rect,
     big: bool, wish: bool, up: bool, back: Rect,
@@ -28,7 +28,7 @@ struct State {
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 30, side: 36, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
-    net: true, muted: false, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
+    net: true, muted: false, vol: 100, last_vol: 100, vol_wnd: 0, vol_drag: false, vol_hover_mute: false, vol_closed: None, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
     big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
 };
 #[allow(static_mut_refs)]
@@ -369,7 +369,7 @@ fn tip_text(i: i32, t: &State) -> String {
         4 => tr!("Open APK").into(),
         5 => "Keymap".into(),
         6 => tr!("Rotate screen").into(),
-        7 => if t.muted { "Unmute" } else { "Mute" }.into(),
+        7 => if t.muted || t.vol == 0 { "Volume: Muted".into() } else { format!("Volume: {}%", t.vol) },
         8 => "Screenshot".into(),
         9 => if t.net { tr!("Network on") } else { tr!("Network off") }.into(),
         10 => match &t.update_sha { Some(s) => format!("Install update ({s})"), None => "Check for updates".into() },
@@ -390,7 +390,7 @@ unsafe fn draw_icon(dc: H, id: i32, r: Rect, col: u32, bg: u32, t: &State) {
         4 => 3,
         5 => 4,
         6 => 5,
-        7 => if t.muted { 12 } else { 6 },
+        7 => if t.muted || t.vol == 0 { 12 } else { 6 },
         8 => 7,
         9 => if !t.net { 13 } else { 8 },
         10 => 16,
@@ -432,7 +432,7 @@ unsafe fn draw_bar(dc: H) {
             SelectObject(dc, old_b);
             SelectObject(dc, old_p);
         }
-        let col = if i == 10 && t.update_sha.is_some() { ACCENT } else if (i == 9 && !t.net) || (i == 7 && t.muted) { DIM } else { LIGHT };
+        let col = if i == 10 && t.update_sha.is_some() { ACCENT } else if (i == 9 && !t.net) || (i == 7 && (t.muted || t.vol == 0)) { DIM } else { LIGHT };
         draw_icon(dc, i, r, col, bg, t);
         if i == 10 && t.update_sha.is_some() {
             let dot = CreateSolidBrush(ACCENT);
@@ -540,7 +540,227 @@ pub fn pick_folder(title: &str) -> Option<String> {
     })
 }
 pub fn update_ready(sha: Option<String>) { let t = s(); t.update_sha = sha; if t.shown { bar_changed(); } }
-pub fn muted(on: bool) { let t = s(); if t.muted != on { t.muted = on; if t.shown { bar_changed(); } } }
+pub fn set_volume(vol: u8, muted: bool) {
+    let t = s();
+    let v = vol.min(100);
+    t.vol = v;
+    t.muted = muted;
+    if v > 0 { t.last_vol = v; }
+    super::sound::set_volume(if muted { 0 } else { v });
+    if t.shown { bar_changed(); }
+    if t.vol_wnd != 0 { unsafe { InvalidateRect(t.vol_wnd, std::ptr::null(), 0); } }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VolLayout { w: i32, h: i32, label: Rect, track: Rect, mute: Rect }
+
+fn vol_sc(v: i32, dpi: i32) -> i32 { (v * dpi + 48) / 96 }
+fn vol_layout(dpi: i32) -> VolLayout {
+    let s = |v: i32| vol_sc(v, dpi);
+    let (w, h) = (s(44), s(192));
+    let label = Rect { l: s(2), t: s(6), r: w - s(2), b: s(24) };
+    let tw = s(6).max(4);
+    let tx = (w - tw) / 2;
+    let track = Rect { l: tx, t: s(32), r: tx + tw, b: h - s(46) };
+    let mute = Rect { l: s(6), t: h - s(36), r: w - s(6), b: h - s(6) };
+    VolLayout { w, h, label, track, mute }
+}
+fn vol_from_y(track: Rect, y: i32) -> u8 {
+    let span = (track.b - track.t).max(1);
+    let clamped = y.clamp(track.t, track.b);
+    (((track.b - clamped) * 100 + span / 2) / span).clamp(0, 100) as u8
+}
+fn vol_thumb_y(track: Rect, vol: u8) -> i32 {
+    let span = (track.b - track.t).max(1);
+    track.b - (vol.min(100) as i32 * span + 50) / 100
+}
+fn vol_step(vol: u8, delta: i32) -> u8 { (vol as i32 + delta).clamp(0, 100) as u8 }
+fn vol_toggle_mute(vol: u8, muted: bool, last: u8) -> (u8, bool, u8) {
+    if muted || vol == 0 {
+        let restored = if vol > 0 { vol } else if last > 0 { last } else { 50 };
+        (restored, false, restored)
+    } else {
+        (vol, true, vol)
+    }
+}
+fn apply_volume(vol: u8, muted: bool, last: u8) {
+    let t = s();
+    let v = vol.min(100);
+    t.vol = v;
+    t.muted = muted;
+    if last > 0 { t.last_vol = last.min(100); }
+    super::sound::set_volume(if muted { 0 } else { v });
+    t.asks.retain(|a| !matches!(a, Ask::Volume(_, _)));
+    t.asks.push(Ask::Volume(v, muted));
+    if t.shown { bar_changed(); }
+    if t.vol_wnd != 0 { unsafe { InvalidateRect(t.vol_wnd, std::ptr::null(), 0); } }
+}
+unsafe fn render_vol_flyout(dc: H, lay: &VolLayout, vol: u8, muted: bool, hover_mute: bool, font: H) {
+    let eff = if muted { 0 } else { vol.min(100) };
+    let (bg_b, trk_b, acc_b, lit_b, thumb_b) = (CreateSolidBrush(DARK), CreateSolidBrush(SEP), CreateSolidBrush(ACCENT), CreateSolidBrush(LIT), CreateSolidBrush(LIGHT));
+    let border_p = CreatePen(0, 1, SEP);
+    let npen = GetStockObject(8);
+    FillRect(dc, &Rect { l: 0, t: 0, r: lay.w, b: lay.h }, bg_b);
+    let old_p = SelectObject(dc, border_p);
+    let old_b = SelectObject(dc, bg_b);
+    RoundRect(dc, 0, 0, lay.w, lay.h, 10, 10);
+    SelectObject(dc, npen);
+    let r = (lay.track.r - lay.track.l).max(4);
+    SelectObject(dc, trk_b);
+    RoundRect(dc, lay.track.l, lay.track.t, lay.track.r, lay.track.b, r, r);
+    let ty = vol_thumb_y(lay.track, eff);
+    if eff > 0 && ty < lay.track.b {
+        SelectObject(dc, acc_b);
+        RoundRect(dc, lay.track.l, ty, lay.track.r, lay.track.b, r, r);
+    }
+    let rad = ((lay.track.r - lay.track.l) + 3).max(6);
+    let cx = (lay.track.l + lay.track.r) / 2;
+    SelectObject(dc, thumb_b);
+    RoundRect(dc, cx - rad, ty - rad, cx + rad, ty + rad, rad * 2, rad * 2);
+    let mbg = if hover_mute { LIT } else { DARK };
+    if hover_mute {
+        SelectObject(dc, lit_b);
+        RoundRect(dc, lay.mute.l, lay.mute.t, lay.mute.r, lay.mute.b, 8, 8);
+    }
+    let mcx = (lay.mute.l + lay.mute.r) / 2;
+    let mcy = (lay.mute.t + lay.mute.b) / 2;
+    let sz = ((lay.mute.r - lay.mute.l).min(lay.mute.b - lay.mute.t) * 62 / 100).clamp(14, 22);
+    super::svg::draw(dc, if eff == 0 { 12 } else { 6 }, mcx, mcy, sz, if eff == 0 { DIM } else { LIGHT }, mbg);
+    if font != 0 {
+        let old_f = SelectObject(dc, font);
+        SetBkMode(dc, 1);
+        SetTextColor(dc, if eff == 0 { DIM } else { LIGHT });
+        let txt = wide(&format!("{eff}%"));
+        let mut lr = lay.label;
+        DrawTextW(dc, txt.as_ptr(), -1, &mut lr, 0x25);
+        SelectObject(dc, old_f);
+    }
+    SelectObject(dc, old_b);
+    SelectObject(dc, old_p);
+    DeleteObject(border_p);
+    DeleteObject(bg_b);
+    DeleteObject(trk_b);
+    DeleteObject(acc_b);
+    DeleteObject(lit_b);
+    DeleteObject(thumb_b);
+}
+unsafe fn close_vol_flyout() {
+    let t = s();
+    let w = std::mem::replace(&mut t.vol_wnd, 0);
+    t.vol_drag = false;
+    t.vol_hover_mute = false;
+    if w != 0 {
+        t.vol_closed = Some(Instant::now());
+        DestroyWindow(w);
+    }
+}
+unsafe extern "system" fn vol_wnd_proc(w: H, m: u32, a: usize, b: isize) -> isize {
+    let t = s();
+    let at = (b as i16 as i32, (b >> 16) as i16 as i32);
+    let lay = vol_layout(dpi());
+    match m {
+        0x0f => {
+            let mut p: Paint = std::mem::zeroed();
+            let dc = BeginPaint(w, &mut p);
+            let mdc = CreateCompatibleDC(dc);
+            let mut px = 0usize;
+            let bmi = Bmi { size: 40, w: lay.w, h: -lay.h, planes: 1, bits: 32, comp: 0, image: 0, xp: 0, yp: 0, used: 0, imp: 0, mask: [0; 3] };
+            let bmp = CreateDIBSection(mdc, &bmi, 0, &mut px, 0, 0);
+            if bmp != 0 {
+                let old = SelectObject(mdc, bmp);
+                render_vol_flyout(mdc, &lay, t.vol, t.muted, t.vol_hover_mute, t.font);
+                BitBlt(dc, 0, 0, lay.w, lay.h, mdc, 0, 0, 0x00cc_0020);
+                SelectObject(mdc, old);
+                DeleteObject(bmp);
+            } else {
+                render_vol_flyout(mdc, &lay, t.vol, t.muted, t.vol_hover_mute, t.font);
+            }
+            DeleteDC(mdc);
+            EndPaint(w, &p);
+            return 0;
+        }
+        0x14 => return 1,
+        0x201 => {
+            if at.0 >= lay.mute.l && at.0 < lay.mute.r && at.1 >= lay.mute.t && at.1 < lay.mute.b {
+                let (v, mu, l) = vol_toggle_mute(t.vol, t.muted, t.last_vol);
+                apply_volume(v, mu, l);
+                return 0;
+            }
+            if at.1 >= lay.track.t - 10 && at.1 <= lay.track.b + 10 {
+                t.vol_drag = true;
+                SetCapture(w);
+                let v = vol_from_y(lay.track, at.1);
+                apply_volume(v, v == 0, if v > 0 { v } else { t.last_vol });
+            }
+            return 0;
+        }
+        0x200 => {
+            if t.vol_drag {
+                let v = vol_from_y(lay.track, at.1);
+                apply_volume(v, v == 0, if v > 0 { v } else { t.last_vol });
+            } else {
+                let hm = at.0 >= lay.mute.l && at.0 < lay.mute.r && at.1 >= lay.mute.t && at.1 < lay.mute.b;
+                if hm != t.vol_hover_mute {
+                    if !t.vol_hover_mute { TrackMouseEvent(&mut Track { size: 24, flags: 2, wnd: w, time: 0 }); }
+                    t.vol_hover_mute = hm;
+                    InvalidateRect(w, std::ptr::null(), 0);
+                }
+            }
+            return 0;
+        }
+        0x202 => {
+            if t.vol_drag { t.vol_drag = false; ReleaseCapture(); }
+            return 0;
+        }
+        0x215 => { t.vol_drag = false; return 0; }
+        0x2a3 => {
+            if t.vol_hover_mute { t.vol_hover_mute = false; InvalidateRect(w, std::ptr::null(), 0); }
+            return 0;
+        }
+        0x20a => {
+            let n = (a >> 16) as i16;
+            let step = if n > 0 { 5 } else { -5 };
+            let base = if t.muted { 0 } else { t.vol };
+            let v = vol_step(base, step);
+            apply_volume(v, v == 0, if v > 0 { v } else { t.last_vol });
+            return 0;
+        }
+        0x100 if a == 0x1b => { close_vol_flyout(); return 0; }
+        0x06 if (a & 0xffff) == 0 => { close_vol_flyout(); return 0; }
+        0x02 => { t.vol_wnd = 0; t.vol_drag = false; t.vol_hover_mute = false; return 0; }
+        _ => {}
+    }
+    DefWindowProcW(w, m, a, b)
+}
+unsafe fn toggle_vol_flyout() {
+    let t = s();
+    if t.vol_wnd != 0 { close_vol_flyout(); return; }
+    if t.vol_closed.is_some_and(|c| c.elapsed() < Duration::from_millis(200)) { return; }
+    static REG: std::sync::Once = std::sync::Once::new();
+    let cname = wide("TinydroidVolFlyout");
+    REG.call_once(|| {
+        let wc = WndClass { size: std::mem::size_of::<WndClass>() as u32, style: 0x0002_0000, f: vol_wnd_proc, cx: 0, wx: 0, inst: GetModuleHandleW(std::ptr::null()), icon: 0, cursor: LoadCursorW(0, 32512), back: 0, menu: 0, name: cname.as_ptr(), small: 0 };
+        RegisterClassExW(&wc);
+    });
+    let lay = vol_layout(dpi());
+    let r = btn_rect(7);
+    let mut p = Point { x: r.l - lay.w - 4, y: (r.t + r.b - lay.h) / 2 };
+    ClientToScreen(t.wnd, &mut p);
+    let mon = MonitorFromWindow(t.wnd, 2);
+    let mut mi = [0i32; 10];
+    mi[0] = 40;
+    if mon != 0 && GetMonitorInfoW(mon, mi.as_mut_ptr()) != 0 {
+        let (wl, wt, wr, wb) = (mi[5], mi[6], mi[7], mi[8]);
+        p.x = p.x.clamp(wl + 4, (wr - lay.w - 4).max(wl + 4));
+        p.y = p.y.clamp(wt + 4, (wb - lay.h - 4).max(wt + 4));
+    }
+    let w = CreateWindowExW(0x0000_0088, cname.as_ptr(), std::ptr::null(), 0x8000_0000, p.x, p.y, lay.w, lay.h, t.wnd, 0, GetModuleHandleW(std::ptr::null()), 0);
+    if w != 0 {
+        t.vol_wnd = w;
+        ShowWindow(w, 5);
+        InvalidateRect(w, std::ptr::null(), 0);
+    }
+}
 /// Which of the three was chosen for games: 0 as the app is, 1 always, 2 never
 pub fn chosen(n: u8) { s().how = n; }
 unsafe fn toggle() { let on = !s().big; fill(on); s().asks.push(Ask::Full(on)); }
@@ -653,7 +873,9 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             return 0;
         }
         0x14 => return 1,
+        0x03 => { close_vol_flyout(); return 0; }
         0x05 => {
+            close_vol_flyout();
             // the size it had before it was maximized may be that of a device that stood
             if a == 0 && t.wide && !t.big { t.askew = true; }
             if a != 1 { t.wide = a == 2; }
@@ -706,7 +928,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                     4 => pick(None),
                     5 => t.asks.push(Ask::Keymap),
                     6 => t.asks.push(Ask::Turn),
-                    7 => t.asks.push(Ask::Mute),
+                    7 => toggle_vol_flyout(),
                     8 => t.asks.push(Ask::Shot),
                     9 => t.asks.push(Ask::Net),
                     10 => t.asks.push(Ask::Update),
@@ -731,11 +953,26 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         // a mouse that rests is in the way of a film or a game
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
         0x08 => { release(); return 0; }
-        0x205 | 0x20c => { key(4); return if m == 0x20c { 1 } else { 0 }; }
+        0x205 | 0x20c => {
+            if m == 0x205 && button(at.0, at.1) == 7 {
+                let (v, mu, l) = vol_toggle_mute(t.vol, t.muted, t.last_vol);
+                apply_volume(v, mu, l);
+                return 0;
+            }
+            key(4);
+            return if m == 0x20c { 1 } else { 0 };
+        }
         // the wheel is a finger that drags (Wm.wheel); a touchpad sends the same in small steps, and to the side as well
         0x20a | 0x20e => {
             let mut p = Point { x: at.0, y: at.1 };
             ScreenToClient(w, &mut p);
+            if m == 0x20a && button(p.x, p.y) == 7 {
+                let n = (a >> 16) as i16;
+                let base = if t.muted { 0 } else { t.vol };
+                let v = vol_step(base, if n > 0 { 5 } else { -5 });
+                apply_volume(v, v == 0, if v > 0 { v } else { t.last_vol });
+                return 0;
+            }
             let ((x, y), n) = (point(p.x, p.y), (a >> 16) as i16);
             if t.down || x < 0. || y < 0. || x >= t.dev.0 as f32 || y >= t.dev.1 as f32 { return 0; }
             let far = n as f32 / 120. * t.dev.0.min(t.dev.1) as f32 * 0.2;
@@ -957,7 +1194,7 @@ pub fn say(q: &[&str]) { unsafe { ask(q, 0x30); } }
 /// The last message. Its window belongs to nobody, because the one of the device does not answer any more.
 pub fn farewell() { unsafe { ask(&[tr!("Tinydroid stopped because of an error."), crate::details()], 0x5_0030); } }
 /// The end. Libraries are not asked: some of them wait for threads that are gone already.
-pub fn quit() -> ! { super::sound::stop(); end(0) }
+pub fn quit() -> ! { unsafe { close_vol_flyout(); } super::sound::stop(); end(0) }
 /// The same for a run without a window. At the end of a process Windows stops its threads first, and whoever waits for one of them afterwards fails.
 pub fn end(code: u32) -> ! { use std::io::Write; let _ = std::io::stdout().flush(); unsafe { TerminateProcess(GetCurrentProcess(), code); } std::process::exit(code as i32) }
 pub fn shown() -> bool { s().shown }
@@ -1105,6 +1342,7 @@ pub fn switch_to(args: &[String]) -> ! {
 /// Start the next process and hand the window over.
 pub fn next(args: &[String]) -> ! {
     let t = s();
+    unsafe { close_vol_flyout(); }
     super::sound::stop();
     let from = if t.shown { t.wnd } else { t.old };
     let exe = std::env::current_exe();
@@ -1292,5 +1530,69 @@ mod tests {
         let w1 = side_w_for(side, 1.0, false, false);
         assert!(w0 >= 18 && w0 < wm && wm < w1 && w1 == side);
         assert_eq!(side_w_for(side, 1.0, true, false), 0);
+    }
+
+    #[test]
+    fn volume_slider_properties() {
+        for dpi in [96, 120, 144, 192] {
+            let l = vol_layout(dpi);
+            assert!(l.w > 0 && l.h > l.w);
+            assert!(l.label.b <= l.track.t && l.track.b < l.mute.t && l.mute.b < l.h);
+            assert!(l.track.l > 0 && l.track.r < l.w && l.mute.l > 0 && l.mute.r < l.w);
+            assert_eq!(vol_from_y(l.track, l.track.t - 20), 100);
+            assert_eq!(vol_from_y(l.track, l.track.t), 100);
+            assert_eq!(vol_from_y(l.track, l.track.b), 0);
+            assert_eq!(vol_from_y(l.track, l.track.b + 20), 0);
+            let mut prev = 100u8;
+            for y in l.track.t..=l.track.b {
+                let v = vol_from_y(l.track, y);
+                assert!(v <= prev, "non-monotonic at dpi={dpi} y={y}");
+                prev = v;
+            }
+            for v in (0..=100u8).step_by(5) {
+                let y = vol_thumb_y(l.track, v);
+                assert!(y >= l.track.t && y <= l.track.b);
+                assert!(vol_from_y(l.track, y).abs_diff(v) <= 1);
+            }
+        }
+        assert_eq!(vol_step(98, 5), 100);
+        assert_eq!(vol_step(2, -5), 0);
+        assert_eq!(vol_toggle_mute(80, false, 80), (80, true, 80));
+        assert_eq!(vol_toggle_mute(80, true, 80), (80, false, 80));
+        assert_eq!(vol_toggle_mute(0, true, 65), (65, false, 65));
+        assert_eq!(vol_toggle_mute(0, false, 0), (50, false, 50));
+
+        let lay = vol_layout(96);
+        let mut hashes = Vec::new();
+        unsafe {
+            let dc = CreateCompatibleDC(0);
+            let font = CreateFontW(-12, 0, 0, 0, 500, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
+            let mut px = 0usize;
+            let bmi = Bmi { size: 40, w: lay.w, h: -lay.h, planes: 1, bits: 32, comp: 0, image: 0, xp: 0, yp: 0, used: 0, imp: 0, mask: [0; 3] };
+            let bmp = CreateDIBSection(dc, &bmi, 0, &mut px, 0, 0);
+            assert_ne!(bmp, 0);
+            let old = SelectObject(dc, bmp);
+            let buf = std::slice::from_raw_parts(px as *const u32, (lay.w * lay.h) as usize);
+            for (vol, muted) in [(0, false), (50, false), (100, false), (75, true)] {
+                render_vol_flyout(dc, &lay, vol, muted, false, font);
+                GdiFlush();
+                let mut h = 0xcbf2_9ce4_8422_2325u64;
+                let mut non_bg = 0usize;
+                for &p in buf {
+                    let rgb = p & 0x00ff_ffff;
+                    h = (h ^ rgb as u64).wrapping_mul(0x100_0000_01b3);
+                    if rgb != 0x000a_0f1c { non_bg += 1; }
+                }
+                assert!(non_bg > 100, "blank render for vol={vol} muted={muted}");
+                hashes.push(h);
+            }
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteObject(font);
+            DeleteDC(dc);
+        }
+        assert_ne!(hashes[0], hashes[1]);
+        assert_ne!(hashes[1], hashes[2]);
+        assert_eq!(hashes[0], hashes[3]);
     }
 }

@@ -1049,7 +1049,14 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     // it has more pixels than usual, and for so many seconds, less those when it did, the card has not kept up
     let (mut behind, mut heavy) = (0u32, false);
     let mut close: Option<std::time::Instant> = None;
-    let mut muted = false;
+    let vol_file = format!("{}\\volume", o.data);
+    let (init_vol, init_muted) = disk::text(&vol_file).ok().and_then(|s| {
+        let mut p = s.split_whitespace();
+        let v = p.next()?.parse::<u8>().ok()?.min(100);
+        let m = p.next().is_some_and(|x| x == "1");
+        Some((v, m))
+    }).unwrap_or((100, false));
+    w::set_volume(init_vol, init_muted);
     let upd_found: std::sync::Arc<std::sync::Mutex<Option<(String, String)>>> = Default::default();
     let upd_msg: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
     let upd_exit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1136,9 +1143,8 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 }
                 Ask::Game(how) => m.game(how),
                 Ask::Keymap => m.tell("Ltinydroid/KeyEditor;", "toggle(Ljava/lang/String;)V", ""),
-                Ask::Mute => {
-                    muted = !muted;
-                    w::muted(muted);
+                Ask::Volume(v, m) => {
+                    let _ = std::fs::write(&vol_file, format!("{} {}", v.min(100), if m { 1 } else { 0 }));
                 }
                 Ask::Shot => {
                     let mut px = m.grab();
@@ -1316,7 +1322,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         if close.is_some_and(|c| { let t = c.elapsed().as_millis(); t > 2500 || t > 250 && d > 80_000_000 }) { end(&mut m); }
         if m.vm.exit_code.is_some() { if close.is_some() { end(&mut m); } go("", &mut m, &mut adb); }
         w::pump(&mut m);
-        { let mut s = sound.borrow_mut(); if !s.pcm.is_empty() { if !muted { os::sound::play(&s.pcm); } s.pcm.clear(); } }
+        { let mut s = sound.borrow_mut(); if !s.pcm.is_empty() { os::sound::play(&s.pcm); s.pcm.clear(); } }
         let now = std::time::Instant::now();
         if now >= next && w::shown() && w::playing() && tinydroid_core::gl::host::who().is_some() {
             let (x, y) = m.size();

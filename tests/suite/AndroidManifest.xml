@@ -57,6 +57,8 @@
         <receiver android:name=".Parts$Widget"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter><meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" /></receiver>
         <service android:name=".Parts$Tunnel" android:permission="android.permission.BIND_VPN_SERVICE" android:exported="false"><intent-filter><action android:name="android.net.VpnService" /></intent-filter></service>
         <service android:name=".Services" android:process=":other" />
+        <service android:name=".Services$WithProvider" android:process=":prov" />
+        <provider android:name=".Services$Prov" android:authorities="id.tinydroid.suite.prov" android:process=":prov" android:exported="false" />
         <service android:name=".Pages$One" android:process=":page1" />
         <service android:name=".Pages$Two" android:process=":page2" />
         <service android:name=".Pages$Alone" android:process=":alone" />

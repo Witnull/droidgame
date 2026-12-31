@@ -209,12 +209,19 @@ public abstract class Am extends IActivityManager.Stub {
      * There is one process, except for an app that wants several services of a kind at once (Pm.apart). A service that an app wants to have in another one (push, crash reports) works for itself
      * there, and nobody in this one sees whether it does: it is not started. Whoever binds to it wants to talk to it, though, and gets it here.
      */
+    // shortcut: second-process services sharing a process with a ContentProvider stay deferred until bound, until Realm hosts providers
+    private final HashMap<ComponentName, Intent> put = new HashMap<>();
     public ComponentName startService(IApplicationThread c, Intent i, String type, boolean fg, String pkg, String feat, int user) {
         try {
             ServiceInfo x = find(i, type);
             if (x == null) return null;
             ComponentName n = new ComponentName(x.packageName, x.name);
             synchronized (svcs) {
+                if (!Pm.main(x.processName) && !svcs.containsKey(n) && Pm.get().hasProvider(x.processName)) {
+                    Log.i("tinydroid", "service of a second process deferred: " + n.flattenToShortString() + " in " + x.processName);
+                    put.put(n, new Intent(i));
+                    return n;
+                }
                 boolean fresh = !svcs.containsKey(n);
                 Svc s = svc(x);
                 if (fresh && s.in == null && !Pm.main(x.processName)) Log.i("tinydroid", "service of a second process runs in this one: " + n.flattenToShortString() + " in " + x.processName);
@@ -254,7 +261,7 @@ public abstract class Am extends IActivityManager.Stub {
     public int getForegroundServiceType(ComponentName n, IBinder t) { synchronized (svcs) { Svc s = svcs.get(n); return s == null ? 0 : s.kind; } }
     public int stopService(IApplicationThread c, Intent i, String type, int user) {
         ArrayList<Say> l = new ArrayList<>(); int n = 0;
-        for (ResolveInfo r : Pm.get().services(i, type, 0)) synchronized (svcs) { ComponentName c1 = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name); Svc s = svcs.get(c1); if (s != null) { s.started = false; drop(s, l); n = 1; break; } }
+        for (ResolveInfo r : Pm.get().services(i, type, 0)) synchronized (svcs) { ComponentName c1 = new ComponentName(r.serviceInfo.packageName, r.serviceInfo.name); put.remove(c1); Svc s = svcs.get(c1); if (s != null) { s.started = false; drop(s, l); n = 1; break; } }
         say(l);
         return n;
     }
@@ -269,6 +276,8 @@ public abstract class Am extends IActivityManager.Stub {
             Svc s; Bind b;
             synchronized (svcs) {
             s = svcs.get(n);
+            Intent was = put.remove(n);
+            if (was != null && s == null && (flags & Context.BIND_AUTO_CREATE) == 0) { svc(x); startService(c, was, type, false, pkg, null, user); s = svcs.get(n); }
             if (s == null && (flags & Context.BIND_AUTO_CREATE) == 0) { s = idle.get(n); if (s == null) { s = new Svc(); s.info = x; s.n = n; idle.put(n, s); } }
             if (s == null) { s = svc(x); if (s.in == null && !Pm.main(x.processName)) Log.i("tinydroid", "service of a second process runs in this one: " + n.flattenToShortString() + " in " + x.processName); }
             b = s.bind(i);

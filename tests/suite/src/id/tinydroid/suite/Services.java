@@ -17,6 +17,8 @@ public class Services extends Service {
     @Override public void onDestroy() { log.add("destroy"); }
 
     public static class Broadcasts extends BroadcastReceiver { @Override public void onReceive(Context c, Intent i) { log.add("news " + i.getStringExtra("content")); } }
+    public static class WithProvider extends Service { @Override public void onCreate() { log.add("prov-create"); } @Override public IBinder onBind(Intent i) { return null; } }
+    public static class Prov extends ContentProvider { @Override public boolean onCreate() { return true; } @Override public android.database.Cursor query(android.net.Uri u, String[] p, String s, String[] a, String o) { return null; } @Override public String getType(android.net.Uri u) { return null; } @Override public android.net.Uri insert(android.net.Uri u, ContentValues v) { return null; } @Override public int delete(android.net.Uri u, String s, String[] a) { return 0; } @Override public int update(android.net.Uri u, ContentValues v, String s, String[] a) { return 0; } }
 
     /** One client: what it hears goes into the same list, with its name in front. */
     static class Client implements ServiceConnection {
@@ -33,6 +35,8 @@ public class Services extends Service {
             final int auto = BIND_AUTO_CREATE;
             Suite.eq(s.startService(new Intent(s, Services.class)), new ComponentName(s, Services.class)); heard("create", "start 1");
             Suite.eq(s.stopService(new Intent(s, Services.class)), true); heard("destroy");
+            Suite.eq(s.startService(new Intent(s, WithProvider.class)), new ComponentName(s, WithProvider.class)); heard();
+            Suite.eq(s.stopService(new Intent(s, WithProvider.class)), false); heard();
             // each kind of intent has its own answer, and is asked once
             Client a = new Client("a").bind(s, "one", auto); heard("create", "bind one", "a+one");
             Client b = new Client("b").bind(s, "two", auto); heard("bind two", "b+two");

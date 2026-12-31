@@ -426,6 +426,7 @@ public abstract class Pm extends IPackageManager.Stub {
         try { for (Class<?> k = Class.forName(name, false, Realm.classes()).getSuperclass(); k.getClassLoader() != Object.class.getClassLoader(); k = k.getSuperclass()) l.add(k); } catch (ClassNotFoundException | LinkageError e) { }
         return l;
     }
+    boolean hasProvider(String p) { if (app == null || p == null) return false; for (PackageParser.Provider x : app.providers) if (p.equals(x.info.processName)) return true; return false; }
     static boolean main(String proc) { return proc == null || proc.equals(get().app.applicationInfo.processName); }
 
     static int match(IntentFilter f, Intent i, String type) { return f.match(i.getAction(), type, i.getScheme(), i.getData(), i.getCategories(), "tinydroid"); }

@@ -436,10 +436,12 @@ pub fn front(s: &Shot) -> bool {
 pub fn present(s: &Shot, a: &Above) -> bool {
     let d = card();
     d.drv.begin();
-    if s.g.ours().is_none() { return false; }
-    let Some((w, h)) = d.drv.window(s.g.own.get().0) else { d.cur = u64::MAX; s.g.direct.set(env().3); return false };
-    if s.col == 0 || s.open().is_none() { d.cur = u64::MAX; return false; }
+    if s.g.own.get().0 == 0 && s.g.ours().is_none() { return false; }
     let own = s.g.own.get().0;
+    let Some((w, h)) = d.drv.window(own) else { d.cur = u64::MAX; s.g.direct.set(env().3); return false };
+    // `own` is already current on the window surface; avoid bouncing back to the offscreen pbuffer inside `s.open()`.
+    d.cur = own;
+    if s.col == 0 || s.open().is_none() { d.cur = u64::MAX; return false; }
     if d.lag.of != own { d.lag.sync = [0; 2]; d.lag.of = own; }
     let [f, last] = d.lag.sync;
     if f != 0 {
@@ -680,7 +682,7 @@ fn astc(c: &mut Context, a: &A, part: bool, deep: bool) -> u64 {
     let src = if lent { dv.glMapBufferRange(0x88ec, p as isize, n as isize, 1) as *const u8 } else { p as usize as *const u8 };
     let mut px = vec![];
     if src as usize >= 4096 && n > 0 { for k in 0..d { px.extend(astc::picture(f, w, h, unsafe { std::slice::from_raw_parts(src.add(k * one), one) }).unwrap_or_default()); } }
-    if lent { dv.glUnmapBuffer(0x88ec); }
+    if lent && !src.is_null() { dv.glUnmapBuffer(0x88ec); }
     let q = if px.is_empty() { std::ptr::null() } else { px.as_ptr() };
     if part && px.is_empty() { return 0; }
     let (t, l, i, w, h, d) = (a.u(0), a.n(1), packed(f) as i32, w as i32, h as i32, d as i32);

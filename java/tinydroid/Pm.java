@@ -30,10 +30,6 @@ public abstract class Pm extends IPackageManager.Stub {
     final java.util.Map<ComponentName, Integer> enabled = java.util.Collections.synchronizedMap(new ArrayMap<>());
     PackageParser.Package app;
     long installed;
-    private boolean qLoaded;
-    private final ArraySet<String> qPkgs = new ArraySet<>();
-    private final ArrayList<IntentFilter> qIntents = new ArrayList<>();
-    private final ArraySet<String> qProvs = new ArraySet<>();
 
     /** The storage that all apps lie on, as every phone calls its own (StorageManager.UUID_DEFAULT). Some send it on as a text, and break off if there is none. */
     private static final java.util.UUID STORAGE = new java.util.UUID(0x412176649172527aL, 0xb3d5edabb50a7d69L);

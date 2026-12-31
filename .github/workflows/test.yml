@@ -21,18 +21,18 @@ jobs:
       - run: PROFILE=quick bash tools/package.sh out linux windows
       - run: cargo test --profile quick -p manydroid -p tinydroid -p tinydroid-core
       - uses: actions/upload-artifact@v4
-        with: { name: manydroid-linux-x86_64, path: out/manydroid-linux-x86_64.tar.xz, compression-level: 0 }
+        with: { name: droidgame-linux-x86_64, path: out/droidgame-linux-x86_64.tar.xz, compression-level: 0 }
       - uses: actions/upload-artifact@v4
-        with: { name: manydroid-windows-x86_64, path: out/manydroid-windows-x86_64, compression-level: 6 }
+        with: { name: droidgame-windows-x86_64, path: out/droidgame-windows-x86_64, compression-level: 6 }
       - if: github.event_name == 'push'
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
           SHA="${GITHUB_SHA::7}"
           printf '%s\n' "$SHA" > out/version.txt
-          gh release create latest --prerelease --title "Latest Build" --notes "Commit $SHA" out/manydroid-windows-x86_64.zip out/manydroid-linux-x86_64.tar.xz out/version.txt --repo "$GITHUB_REPOSITORY" || (gh release edit latest --notes "Commit $SHA" --repo "$GITHUB_REPOSITORY" && gh release upload latest --clobber out/manydroid-windows-x86_64.zip out/manydroid-linux-x86_64.tar.xz out/version.txt --repo "$GITHUB_REPOSITORY")
+          gh release create latest --prerelease --title "Latest Build" --notes "Commit $SHA" out/droidgame-windows-x86_64.zip out/droidgame-linux-x86_64.tar.xz out/version.txt --repo "$GITHUB_REPOSITORY" || (gh release edit latest --notes "Commit $SHA" --repo "$GITHUB_REPOSITORY" && gh release upload latest --clobber out/droidgame-windows-x86_64.zip out/droidgame-linux-x86_64.tar.xz out/version.txt --repo "$GITHUB_REPOSITORY")
   devices:
     needs: build
-    strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-24.04, name: manydroid-linux-x86_64 }, { os: windows-2022, name: manydroid-windows-x86_64 }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ os: ubuntu-24.04, name: droidgame-linux-x86_64 }, { os: windows-2022, name: droidgame-windows-x86_64 }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults: { run: { shell: bash } }

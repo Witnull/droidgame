@@ -5,9 +5,9 @@ pub const BUILD_SHA: &str = env!("TINYDROID_SHA");
 const RELEASE_BASE: &str = "https://github.com/Witnull/droidgame/releases/download/latest";
 const VERSION_URL: &str = "https://github.com/Witnull/droidgame/releases/download/latest/version.txt";
 #[cfg(windows)]
-const ASSET: &str = "manydroid-windows-x86_64.zip";
+const ASSET: &str = "droidgame-windows-x86_64.zip";
 #[cfg(not(windows))]
-const ASSET: &str = "manydroid-linux-x86_64.tar.xz";
+const ASSET: &str = "droidgame-linux-x86_64.tar.xz";
 #[cfg(windows)]
 const CURL: &str = "curl.exe";
 #[cfg(not(windows))]
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(parse_version("  b17eea91b4cb\r\n"), Some("b17eea9".into()));
         assert_eq!(parse_version("short"), None);
         assert_eq!(parse_version("<html>404</html>"), None);
-        assert!(asset_url("manydroid-windows-x86_64.zip").ends_with("/latest/manydroid-windows-x86_64.zip"));
+        assert!(asset_url("droidgame-windows-x86_64.zip").ends_with("/latest/droidgame-windows-x86_64.zip"));
     }
 
     #[test]
@@ -187,7 +187,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("tinydroid-root-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let exe = if cfg!(windows) { "tinydroid.exe" } else { "tinydroid" };
-        let nested = d.join("manydroid-windows-x86_64");
+        let nested = d.join("droidgame-windows-x86_64");
         std::fs::create_dir_all(nested.join("image/system")).unwrap();
         std::fs::write(nested.join(exe), b"bin").unwrap();
         assert_eq!(find_root(&d), Some(nested.clone()));

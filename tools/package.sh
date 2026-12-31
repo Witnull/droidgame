@@ -25,14 +25,14 @@ fi
 # the licence of the OpenJDK classes wants their source code beside every package
 get openjdk-classes-src.tar.gz c6f23102f8e894be9ecfd0fc13a8c9d0f859d808f8082d8f8955cdfde3dc98cd; cp $C/openjdk-classes-src.tar.gz $O/
 for s; do
-  D=$O/manydroid-$s-x86_64; rm -rf $D; mkdir $D
+  D=$O/droidgame-$s-x86_64; rm -rf $D; mkdir $D
   case $s in
-    linux) cargo build --profile $P -p tinydroid -p manydroid --no-default-features; cp target/$P/{manydroid,tinydroid} $D/; cp -a $SYS $D/image; cp LICENSE NOTICE README.md $D/; tar -C $O --owner=0 --group=0 --numeric-owner -cf - manydroid-linux-x86_64 | xz -T0 > $D.tar.xz;;
+    linux) cargo build --profile $P -p tinydroid -p manydroid --no-default-features; cp target/$P/{manydroid,tinydroid} $D/; cp -a $SYS $D/image; cp LICENSE NOTICE README.md $D/; tar -C $O --owner=0 --group=0 --numeric-owner -cf - droidgame-linux-x86_64 | xz -T0 > $D.tar.xz;;
     windows)
       cargo zigbuild --profile $P -p tinydroid -p manydroid --no-default-features --target x86_64-pc-windows-gnu; cp target/x86_64-pc-windows-gnu/$P/{manydroid,tinydroid}.exe $D/; mkdir $D/image
       # Windows gives symbolic links only to administrators: a list of them instead
       (cd $SYS && find . -type l -printf '/%P\t%l\n') > $D/image/links.txt; (cd $SYS && find . -type f -print0 | tar -cf - --null -T -) | tar -C $D/image -xf -
-      cp LICENSE $D/LICENSE.txt; cp NOTICE $D/NOTICE.txt; cp README.md $D/; rm -f $D.zip; (cd $O && zip -q -9 -r $D.zip manydroid-windows-x86_64);;
+      cp LICENSE $D/LICENSE.txt; cp NOTICE $D/NOTICE.txt; cp README.md $D/; rm -f $D.zip; (cd $O && zip -q -9 -r $D.zip droidgame-windows-x86_64);;
     *) echo "linux or windows, not $s"; exit 2;;
   esac
 done

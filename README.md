@@ -2,16 +2,17 @@
 
 # DroidGame
 
-**Lightweight, high-performance Android 11 runtime for Windows and Linux — built for 3D games and multi-instance workflows.**
+**A gaming- and multi-instance-focused fork of [Tinydroid](https://github.com/zhinea/tinydroid) — Android 11 for Windows and Linux without a VM.**
 
 [![Build Linux & Windows](https://github.com/Witnull/droidgame/actions/workflows/test.yml/badge.svg)](https://github.com/Witnull/droidgame/actions/workflows/test.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Witnull/droidgame?include_prereleases&label=download)](https://github.com/Witnull/droidgame/releases/tag/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)](#quick-start)
+[![Android](https://img.shields.io/badge/Android-11%20(API%2030)-2747FF)](#how-tinydroid-works)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0-orange)](LICENSE)
 
-No virtual machines. No Hyper-V or BIOS virtualization required. An idle device uses ~5 MB of RAM and boots in a fraction of a second, while Game Mode unlocks discrete GPU acceleration and multi-threaded ARM64 JIT execution.
+No virtual machines. No Hyper-V or BIOS virtualization required. Like [Wine](https://www.winehq.org) for Android apps: an idle device uses ~5–6 MB of RAM and boots in a fraction of a second, while Game Mode unlocks discrete GPU acceleration and multi-threaded ARM64 JIT execution.
 
-[Quick Start](#quick-start) · [Features](#features) · [Gaming & CLI](#gaming--cli) · [Multi-Device & MCP](#multi-device-manydroid--mcp) · [Limitations](#limitations)
+[Showcase](#showcase) · [What This Fork Adds](#what-this-fork-adds-on-top-of-tinydroid) · [Quick Start](#quick-start) · [Gaming & CLI](#gaming--cli) · [Multi-Device & MCP](#multi-device-manydroid--mcp) · [How Tinydroid Works](#how-tinydroid-works) · [Limitations](#limitations)
 
 </div>
 
@@ -42,15 +43,27 @@ https://github.com/user-attachments/assets/051a0af8-fe4a-4d04-8b74-9087cb977ffa
 
 ---
 
-## Features
+## What This Fork Adds on Top of Tinydroid
 
-- **Native Speed, Zero VM Overhead** — Runs ARM64 Android apps directly through a custom Dalvik/ART VM and x86-64 JIT, similar to how Wine runs Windows applications.
-- **Built for 3D Games** — Automatic discrete GPU selection (NVIDIA Optimus / AMD Switchable), OpenGL ES host acceleration, multi-threaded native execution, generous game-mode heap limits, and built-in keymap presets (`moba`, `racing`, `rpg`) plus an interactive on-screen keymap editor.
-- **Lean Google Services Compatibility** — Minimal, telemetry-free GMS/Firebase compatibility layer (`com.google.android.gms`, `com.android.vending`) so games that check for Google Play Services launch cleanly without Play Store bloat.
-- **Broad Package Support** — Drag-and-drop or install `.apk`, `.xapk`, `.apks`, `.apkm`, `.apk+`, and split `.zip` bundles directly, with API 34+ manifest compatibility.
-- **Compact Native & Web UI** — Clean bottom navigation and collapsible right-hand SVG toolbar (APK picker, keymap editor, rotate, mute, screenshot, network toggle, FPS & game mode settings, fullscreen, and optional smooth UI animations).
-- **Smooth Auto-Updates** — Built-in update check against the latest GitHub build with clean, zero-residue replacement on restart.
-- **Multi-Instance Shelf & AI Agent MCP** — Run dozens of isolated Android instances side by side in a browser tab with synchronized input, snapshots, templates, per-device ADB ports, and an MCP server.
+This repository is a fork of [zhinea/tinydroid](https://github.com/zhinea/tinydroid) combining [Manydroid](https://github.com/MaxUaLLM/manydroid) multi-instance workflows with gaming, performance, and desktop UX upgrades:
+
+- **ARM64 JIT & Graphics Upgrades**
+  - 16-entry, 256-byte-aligned Return Address Stack (`RAS`) in the ARM64→x86-64 JIT for faster indirect/return dispatch, plus expanded native worker concurrency (`16` JIT hands).
+  - Full software OpenGL ES **ASTC LDR** texture decoding across all 28 ASTC block sizes for CPU-rendered fallback.
+  - Automatic discrete GPU selection (NVIDIA Optimus / AMD Switchable), expanded game-mode heap limits, and 60–120 FPS / dynamic pacing.
+- **Sessions & Portable Multi-Instance Storage**
+  - Built-in **Sessions pop-out UI** inside `tinydroid.exe` to **Switch**, open in a **New Window**, **Create**, **Duplicate**, **Rename**, and **Delete** isolated device sessions—synced with `manydroid`.
+  - Self-contained portable data folder layout inside the extracted directory (delete the folder to uninstall cleanly), plus one-click **smart folder migration**.
+- **Refined Native Windows UI & Auto-Updates**
+  - Compact bottom bar + collapsible right-hand **Lucide SVG** toolbar (APK picker, keymap editor, rotate, mute, screenshot, network toggle, FPS & game mode settings, fullscreen, and optional smooth animations).
+  - Dedicated **Update** button with live badge checking the latest GitHub Actions build and performing clean, zero-residue in-place updates on restart.
+- **Game Compatibility & WebView Reliability**
+  - Lean, telemetry-free Google Services / Firebase compatibility stubs (`com.google.android.gms`, `com.android.vending`) so games checking for Play Services launch cleanly.
+  - Android 11+ `<queries>` manifest visibility and second-process `startService` support (with provider-backed service deferral).
+  - Automatic **Windows Edge WebView2** fallback when Google Chrome/Chromium isn't installed (avoiding headless Brave hangs and Shields blocking in-app login challenges).
+  - Direct install for `.apk`, `.xapk`, `.apks`, `.apkm`, `.apk+`, and split `.zip` bundles, plus built-in keymap presets (`moba`, `racing`, `rpg`) and an interactive on-screen keymap editor.
+- **Multi-Device Shelf (`manydroid`) & MCP Server**
+  - Run dozens of isolated Android instances side by side in a browser tab with synchronized input, snapshots, templates, per-device ADB ports, and an MCP server for AI agents.
 
 ---
 
@@ -76,7 +89,7 @@ cd droidgame
 tools/package.sh out linux windows
 ```
 
-This downloads the base system image (~36 MB), rebuilds `tinydroid.dex` if `javac` and Android `d8` are available, and outputs ready-to-run packages under `out/`. See [docs/manager.md](docs/manager.md#building) for detailed build instructions.
+This downloads the base system image (~36 MB), rebuilds `tinydroid.dex` if `javac` and Android `d8` are available, and outputs ready-to-run packages under `out/`. See [docs/manager.md](docs/manager.md#building) and [docs/building.md](docs/building.md) for detailed build instructions.
 
 ---
 
@@ -102,6 +115,16 @@ tinydroid.exe game.xapk --game --force-landscape --keymap moba --fps 60
 | `--no-telemetry` | Disable optional diagnostic statistics |
 
 **Shortcuts:** `F11` / `Alt+Enter` fullscreen · `F10` FPS overlay · `Ctrl+R` rotate · `Ctrl+Shift+F9` keymap editor.
+
+### For App Developers (ADB)
+
+```sh
+adb connect localhost:5555
+adb install app-debug.apk
+adb logcat
+```
+
+Android Studio, Gradle, Flutter, and React Native detect the device via ADB (`logcat`, `am instrument`, `run-as`, `forward`, `reverse`, and `10.0.2.2` host loopback). See [docs/usage.md](docs/usage.md#developing-with-adb).
 
 ---
 
@@ -139,7 +162,22 @@ See [docs/manager.md](docs/manager.md) for the complete CLI and MCP tool referen
 
 ---
 
-## Footprint
+## How Tinydroid Works
+
+Emulators run an entire phone: a guest kernel, virtual drivers, and hundreds of background processes. Tinydroid leaves the phone out and keeps only what Android apps see:
+
+| [Markor](https://f-droid.org/packages/net.gsantner.markor/) on Android 11 | Android Studio Emulator | Tinydroid |
+| :--- | :--- | :--- |
+| Memory | 2,962 MB | 6 MB |
+| On disk | 3.2 GB | 120 MB |
+| Virtualization | Required for speed | Not needed |
+
+- **One process:** The AOSP 11 framework runs on a custom DEX VM + JIT alongside the app.
+- **ARM64 translation:** Native ARM64 libraries are JIT-translated to x86-64 on the fly; Linux syscalls are answered directly by the host runtime.
+- **Lazy system services:** Windows, text, OpenGL ES 3, H.264/H.265 video, and audio are implemented in Rust and Java and allocate memory only when used.
+- **Idle memory packing:** Untouched memory pages are compressed when idle and unpacked on demand.
+
+### Footprint
 
 Measured on Linux (resident memory):
 
@@ -150,6 +188,8 @@ Measured on Linux (resident memory):
 | Lightweight productivity apps | 9–13 MB each |
 | Lightweight OpenGL games (2048) | 60–76 MB each |
 | Heavy 3D Unity / Unreal games | Scales with game assets & textures |
+
+See [docs/architecture.md](docs/architecture.md) for the deep dive.
 
 ---
 
@@ -163,8 +203,8 @@ Measured on Linux (resident memory):
 
 ## Credits & License
 
-Built on [Tinydroid](https://github.com/zhinea/tinydroid) and [Manydroid](https://github.com/MaxUaLLM/manydroid). Please report issues specific to this fork in [this repository's issue tracker](https://github.com/Witnull/droidgame/issues) rather than upstream.
+Built on [Tinydroid](https://github.com/zhinea/tinydroid) (by [@zhinea](https://github.com/zhinea)) and [Manydroid](https://github.com/MaxUaLLM/manydroid). Please report issues specific to this fork in [this repository's issue tracker](https://github.com/Witnull/droidgame/issues) rather than upstream.
 
-Licensed under [PolyForm Noncommercial 1.0.0](LICENSE). Personal, educational, and other noncommercial use is free; commercial licensing details and third-party attributions are in [NOTICE](NOTICE).
+Licensed under [PolyForm Noncommercial License 1.0.0](LICENSE) (with upstream's solo-developer permission; see [NOTICE](NOTICE) for commercial licensing and third-party attributions).
 
-*Android is a trademark of Google LLC. This project is not affiliated with or endorsed by Google.*
+*Android is a trademark of Google LLC. This project is independent and not affiliated with or endorsed by Google.*

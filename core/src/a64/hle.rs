@@ -38,9 +38,17 @@ fn reg() -> &'static Reg {
 }
 pub trait Table { fn f(&mut self, n: &'static str, f: HleFn); }
 impl Table for Reg { fn f(&mut self, n: &'static str, f: HleFn) { let id = self.fns.len() as u16; self.fns.push(f); self.order.push(n); self.names.insert(n, id); let _ = self.cur; } }
-pub fn get(n: u16) -> HleFn { if (super::gl::FIRST..NAMED).contains(&n) { return super::gl::call; } reg().fns.get(n as usize).copied().unwrap_or(named) }
-pub fn id(n: &str) -> Option<u16> { reg().names.get(n).copied().or_else(|| super::gl::id(n)) }
-pub fn name(n: u16) -> &'static str { if n >= super::gl::FIRST { return crate::gl::api::fun((n - super::gl::FIRST) as usize).map_or("?", |f| f.0); } reg().order.get(n as usize).copied().unwrap_or("?") }
+pub fn get(n: u16) -> HleFn {
+    if (super::gl::FIRST..super::vk::FIRST).contains(&n) { return super::gl::call; }
+    if (super::vk::FIRST..NAMED).contains(&n) { return super::vk::call; }
+    reg().fns.get(n as usize).copied().unwrap_or(named)
+}
+pub fn id(n: &str) -> Option<u16> { reg().names.get(n).copied().or_else(|| super::gl::id(n)).or_else(|| super::vk::id(n)) }
+pub fn name(n: u16) -> &'static str {
+    if (super::gl::FIRST..super::vk::FIRST).contains(&n) { return crate::gl::api::fun((n - super::gl::FIRST) as usize).map_or("?", |f| f.0); }
+    if (super::vk::FIRST..NAMED).contains(&n) { return super::vk::name(n); }
+    reg().order.get(n as usize).copied().unwrap_or("?")
+}
 fn ret(_: &mut Vm, _: &mut Ctx) -> NRes { Ok(0) }
 fn unimplemented_(vm: &mut Vm, c: &mut Ctx) -> NRes { let w = locate(vm, c.cpu.pc - 4); vm.log(5, "native", &format!("unimplemented function at {w}")); Ok(0) }
 /// A platform function that exists only by name: say so once, answer 0.

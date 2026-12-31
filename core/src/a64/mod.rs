@@ -25,4 +25,5 @@ pub mod simd;
 pub mod sound;
 pub mod timer;
 pub mod trap;
+pub mod vk;
 pub mod ff;

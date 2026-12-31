@@ -80,7 +80,7 @@ pub fn parse_backend(v: &str) -> Option<Backend> {
     picked
 }
 pub fn select_backend(env_override: Option<Backend>, pref_vulkan: bool) -> Backend {
-    env_override.unwrap_or(if pref_vulkan { Backend::Vulkan } else { Backend::Wgl })
+    env_override.unwrap_or(if pref_vulkan { Backend::D3d11 } else { Backend::Wgl })
 }
 /// Requested host graphics backend (TINYDROID_GL overrides saved preference)
 pub fn backend() -> Backend { select_backend(env().5, VULKAN.load(Relaxed)) }

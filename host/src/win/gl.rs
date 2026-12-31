@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn backend_selection_property() {
         for pref in [true, false] {
-            let expected_default = if pref { Backend::Vulkan } else { Backend::Wgl };
+            let expected_default = if pref { Backend::D3d11 } else { Backend::Wgl };
             assert_eq!(select_backend(parse_backend(""), pref), expected_default);
             assert_eq!(select_backend(parse_backend("gpu,direct,errors"), pref), expected_default);
             for (tok, want) in [

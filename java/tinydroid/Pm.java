@@ -263,13 +263,20 @@ public abstract class Pm extends IPackageManager.Stub {
     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
     private static ArrayList<String> features() { ArrayList<String> l = new ArrayList<>(Arrays.asList(FEATURES)); if (Boot.tv()) { l.removeAll(NO_TV); Collections.addAll(l, TV); } return l; }
-    public boolean hasSystemFeature(String f, int v) { return features().contains(f) || (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+    private static int vkFeature(String f) {
+        if ("android.hardware.vulkan.version".equals(f)) return 0x401000;
+        if ("android.hardware.vulkan.level".equals(f)) return 1;
+        if ("android.hardware.vulkan.compute".equals(f)) return 0;
+        return -1;
+    }
+    public boolean hasSystemFeature(String f, int v) { int vk = vkFeature(f); return vk >= 0 && v <= vk || features().contains(f) || (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
     public ParceledListSlice getSystemAvailableFeatures() {
         ArrayList<FeatureInfo> l = new ArrayList<>();
         ArrayList<String> n = features();
         if (phone()) Collections.addAll(n, PHONE);
         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
         for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
+        for (String s : new String[] { "android.hardware.vulkan.version", "android.hardware.vulkan.level", "android.hardware.vulkan.compute" }) { FeatureInfo f = new FeatureInfo(); f.name = s; f.version = vkFeature(s); l.add(f); }
         FeatureInfo gl = new FeatureInfo(); gl.reqGlEsVersion = 0x30000; l.add(gl);
         return new ParceledListSlice<>(l);
     }

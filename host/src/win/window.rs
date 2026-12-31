@@ -155,6 +155,7 @@ unsafe fn follow() {
     if d == t.dev { return; }
     t.dev = d;
     super::gl::hide();
+    super::vk::hide();
     carry::free();
     t.whole = false;
     t.again = Rect::default();
@@ -291,6 +292,7 @@ pub fn ready() -> bool { let t = s(); !t.leaving && (!t.shown || unsafe { IsIcon
 /// or until it is there. Without one parts come through `show`.
 pub fn kept(w: i32, h: i32, moving: bool) -> Option<Sheets> {
     super::gl::hide();
+    super::vk::hide();
     let t = s();
     if t.later.is_some() { unsafe { follow(); } }
     if (w, h) != t.dev { return None; }
@@ -314,6 +316,7 @@ pub fn there(changed: &[IRect]) {
 /// all of it is done.)
 pub fn show(all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool) {
     super::gl::hide();
+    super::vk::hide();
     let t = s();
     if t.later.is_some() { unsafe { follow(); } }
     let (w, h) = t.dev;

@@ -344,6 +344,7 @@ pub trait Host {
     fn font(&mut self, _script: &str) -> Option<(&'static [u8], usize)> { None }
     /// The driver of the graphics card, or why there is none
     fn gl(&mut self) -> Result<Box<dyn crate::gl::host::Driver>, String> { Err("no driver for it here".into()) }
+    fn vk(&mut self) -> Result<Box<dyn crate::a64::vk::Driver>, String> { Err("no vulkan driver here".into()) }
     /// Does anybody want to hear the device?
     fn listening(&self) -> bool { false }
     /// 48 kHz stereo, just played.

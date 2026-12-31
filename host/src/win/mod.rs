@@ -16,6 +16,7 @@ pub mod one;
 pub mod page;
 pub mod sock;
 pub mod sound;
+pub mod vk;
 pub mod web;
 mod sessions;
 mod svg;

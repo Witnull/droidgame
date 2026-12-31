@@ -87,6 +87,7 @@ pub struct Proc {
     /// and the system calls
     pub svcs: Vec<u64>,
     pub gl: super::gl::Gl,
+    pub vk: super::vk::Vk,
     pub sound: super::sound::Sound,
     pub timers: super::timer::Timers,
     /// by looper: its timer for the beat, and who waits for it (when, function, argument)

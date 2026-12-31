@@ -31,11 +31,8 @@ extern "system" {
     fn UpdateProcThreadAttribute(l: *mut u8, f: u32, what: usize, v: *const H, n: usize, old: usize, got: usize) -> i32;
     fn DeleteProcThreadAttributeList(l: *mut u8);
 }
-/// Chrome of this computer; whoever knows better says so in TINYDROID_BROWSER, and an empty one there means none. Edge is not looked for.
-pub fn find() -> Option<String> {
-    if let Ok(b) = std::env::var("TINYDROID_BROWSER") { return Some(b).filter(|b| !b.is_empty()); }
+pub fn find_chrome() -> Option<String> {
     let there = |p: &String| std::fs::metadata(p).is_ok_and(|m| m.is_file());
-    // what its installer has written down: for this user, then for all
     for root in [0x8000_0001u32, 0x8000_0002] {
         let (mut b, mut n) = ([0u16; 1024], 2048u32);
         if unsafe { RegGetValueW(root as i32 as isize, wide("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe").as_ptr(), std::ptr::null(), 2, std::ptr::null_mut(), b.as_mut_ptr(), &mut n) } != 0 { continue; }
@@ -43,7 +40,17 @@ pub fn find() -> Option<String> {
         if there(&p) { return Some(p); }
     }
     let homes: Vec<String> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|v| std::env::var(v).ok()).collect();
-    for n in ["Google\\Chrome\\Application\\chrome.exe", "Chromium\\Application\\chrome.exe", "Google\\Chrome Beta\\Application\\chrome.exe", "Google\\Chrome Dev\\Application\\chrome.exe", "Google\\Chrome SxS\\Application\\chrome.exe", "BraveSoftware\\Brave-Browser\\Application\\brave.exe", "Vivaldi\\Application\\vivaldi.exe"] {
+    for n in ["Google\\Chrome\\Application\\chrome.exe", "Chromium\\Application\\chrome.exe", "Google\\Chrome Beta\\Application\\chrome.exe", "Google\\Chrome Dev\\Application\\chrome.exe", "Google\\Chrome SxS\\Application\\chrome.exe"] {
+        for h in &homes { let p = format!("{h}\\{n}"); if there(&p) { return Some(p); } }
+    }
+    None
+}
+pub fn find() -> Option<String> {
+    if let Ok(b) = std::env::var("TINYDROID_BROWSER") { return Some(b).filter(|b| !b.is_empty()); }
+    if let Some(p) = find_chrome() { return Some(p); }
+    let there = |p: &String| std::fs::metadata(p).is_ok_and(|m| m.is_file());
+    let homes: Vec<String> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|v| std::env::var(v).ok()).collect();
+    for n in ["BraveSoftware\\Brave-Browser\\Application\\brave.exe", "Vivaldi\\Application\\vivaldi.exe"] {
         for h in &homes { let p = format!("{h}\\{n}"); if there(&p) { return Some(p); } }
     }
     None

@@ -109,6 +109,7 @@ fn find() -> Option<String> {
     } }
     None
 }
+pub fn available() -> bool { find().is_some() }
 fn lib(d: &str) -> String { format!("{}\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", d.trim_end_matches('\\')) }
 /// Nothing that goes on in the background, no cache to speak of. What keeps pages in their place stays as it is.
 const THRIFT: &str = "--disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-extensions --disable-default-apps --no-first-run --renderer-process-limit=1 --enable-low-end-device-mode --disk-cache-size=1048576 --media-cache-size=1048576 --disable-gpu-shader-disk-cache --overscroll-history-navigation=0 --disable-features=BackForwardCache,OverscrollHistoryNavigation,SpareRendererForSitePerProcess,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,msWebOOUI,msPdfOOUI";

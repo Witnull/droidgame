@@ -20,9 +20,18 @@ pub fn home(data: &str, lang: &str, proxy: Option<&str>) {
     let s = s();
     (s.data, s.lang, s.proxy) = (data.into(), lang.into(), proxy.map(|p| p.into()));
 }
-/// On Windows Edge (WebView2) can show pages, too: only for whoever asks for it with TINYDROID_BROWSER=edge.
 #[cfg(windows)]
-fn edge() -> bool { static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *E.get_or_init(|| std::env::var("TINYDROID_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("edge"))) }
+fn choose_edge(env: Option<&str>, has_chrome: bool, has_webview2: bool) -> bool {
+    match env {
+        Some(b) => b.eq_ignore_ascii_case("edge"),
+        None => !has_chrome && has_webview2,
+    }
+}
+#[cfg(windows)]
+fn edge() -> bool {
+    static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *E.get_or_init(|| choose_edge(std::env::var("TINYDROID_BROWSER").ok().as_deref(), browser::find_chrome().is_some(), crate::os::web::available()))
+}
 
 /// What makes it small: no processes for graphics and none in reserve, one for all pages of a site, nothing that goes on in the background,
 /// hardly a cache on the disk. Nothing of what keeps pages in their place is switched off.
@@ -212,4 +221,22 @@ pub fn kb() -> u64 {
     #[cfg(windows)]
     if edge() { return crate::os::web::kb(); }
     s().web.as_ref().and_then(|w| w.proc.as_ref()).map_or(0, |p| browser::kb(p.id()))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::choose_edge;
+
+    #[test]
+    fn edge_selection_property() {
+        for has_chrome in [false, true] {
+            for has_webview2 in [false, true] {
+                assert!(choose_edge(Some("edge"), has_chrome, has_webview2));
+                assert!(choose_edge(Some("EDGE"), has_chrome, has_webview2));
+                assert!(!choose_edge(Some(""), has_chrome, has_webview2));
+                assert!(!choose_edge(Some("C:\\brave.exe"), has_chrome, has_webview2));
+                assert_eq!(choose_edge(None, has_chrome, has_webview2), !has_chrome && has_webview2);
+            }
+        }
+    }
 }

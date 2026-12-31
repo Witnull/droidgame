@@ -28,7 +28,7 @@ const WITH: [i32; 4] = [113, 114, 59, 60];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Does { Tap, Swipe, Stick, Key(i32) }
-struct Entry { does: Does, keys: [i32; 4], at: [f32; 4], down: u8, since: u64, dur: u64, from: [f32; 2], cur: [f32; 2] }
+struct Entry { does: Does, keys: [i32; 4], at: [f32; 4], down: u8, since: Option<u64>, dur: u64, from: [f32; 2], cur: [f32; 2] }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act { /* down, up or move, which finger, where on the screen */ Touch(i32, i32, f32, f32), /* down or up, and which one */ Key(i32, i32), /* for the layer in which the map is made */ Pressed(i32), Edit }
 #[derive(Default)]
@@ -43,7 +43,7 @@ fn entry(l: &str) -> Option<Entry> {
     let (mut keys, mut at) = ([0; 4], [0.; 4]);
     for i in 0..n { keys[i] = key(1 + i).filter(|k| !OUT.contains(k) && *k != PAD.end)?; }
     for i in 0..m { at[i] = part(1 + n + i)?; }
-    Some(Entry { does, keys, at, down: 0, since: 0, dur: 0, from: [0.; 2], cur: [0.; 2] })
+    Some(Entry { does, keys, at, down: 0, since: None, dur: 0, from: [0.; 2], cur: [0.; 2] })
 }
 fn read(s: &str) -> Vec<Entry> { if s.lines().any(|l| l.trim() == "off") { vec![] } else { s.lines().filter_map(entry).collect() } }
 /// A place on a screen of this size, and never beside it
@@ -58,14 +58,14 @@ impl Entry {
     }
     fn stick_at(&self, now: u64, s: (f32, f32)) -> (f32, f32) {
         let to = self.stick_target(s);
-        if self.since == 0 || self.dur == 0 { return if self.cur != [0., 0.] || self.down != 0 { on(s, self.cur[0] * s.0, self.cur[1] * s.1) } else { to }; }
-        let t = (now.saturating_sub(self.since) as f32 / self.dur as f32).min(1.);
+        let Some(since) = self.since.filter(|_| self.dur != 0) else { return if self.cur != [0., 0.] || self.down != 0 { on(s, self.cur[0] * s.0, self.cur[1] * s.1) } else { to }; };
+        let t = (now.saturating_sub(since) as f32 / self.dur as f32).min(1.);
         let (fx, fy) = (self.from[0] * s.0, self.from[1] * s.1);
         on(s, fx + (to.0 - fx) * t, fy + (to.1 - fy) * t)
     }
     fn set_cur(&mut self, p: (f32, f32), s: (f32, f32)) { self.cur = [p.0 / s.0.max(1.), p.1 / s.1.max(1.)]; }
     fn swipe(&self, now: u64, s: (f32, f32)) -> (f32, f32) {
-        let t = (now.saturating_sub(self.since) as f32 / WAY as f32).min(1.);
+        let t = (now.saturating_sub(self.since.unwrap_or(now)) as f32 / WAY as f32).min(1.);
         on(s, (self.at[0] + (self.at[2] - self.at[0]) * t) * s.0, (self.at[1] + (self.at[3] - self.at[1]) * t) * s.1)
     }
 }
@@ -76,10 +76,10 @@ impl Map {
             // A swipe can still be moving after its button came up. Leave the keyboard and mouse alone.
             for k in PAD { self.key(1, k, 0, now, s); }
             for (i, e) in self.all.iter_mut().enumerate() {
-                if e.does == Does::Swipe && e.since != 0 && PAD.contains(&e.keys[0]) {
+                if e.does == Does::Swipe && e.since.is_some() && PAD.contains(&e.keys[0]) {
                     let p = e.swipe(now, s);
                     self.out.push(Act::Touch(1, i as i32 + 1, p.0, p.1));
-                    e.since = 0;
+                    e.since = None;
                 }
             }
             return true;
@@ -113,21 +113,21 @@ impl Map {
             Does::Tap => out.push(Act::Touch(action, who, p.0, p.1)),
             Does::Key(c) => out.push(Act::Key(action, c)),
             Does::Swipe => if action == 0 {
-                if e.since != 0 { let q = e.swipe(now, s); out.push(Act::Touch(1, who, q.0, q.1)); }
-                (e.since, self.went) = (now.max(1), now);
+                if e.since.is_some() { let q = e.swipe(now, s); out.push(Act::Touch(1, who, q.0, q.1)); }
+                (e.since, self.went) = (Some(now), now);
                 out.push(Act::Touch(0, who, p.0, p.1));
             },
             Does::Stick => {
                 if was == 0 {
                     e.from = [p.0 / s.0.max(1.), p.1 / s.1.max(1.)];
                     e.cur = e.from;
-                    (e.since, e.dur, self.went) = (now.max(1), STICK_WAY, now);
+                    (e.since, e.dur, self.went) = (Some(now), STICK_WAY, now);
                     out.push(Act::Touch(0, who, p.0, p.1));
                 } else if e.down == 0 {
                     e.down = was;
                     let q = e.stick_at(now, s);
                     e.down = 0;
-                    (e.since, e.dur, e.cur) = (0, 0, [0., 0.]);
+                    (e.since, e.dur, e.cur) = (None, 0, [0., 0.]);
                     out.push(Act::Touch(2, who, q.0, q.1));
                     out.push(Act::Touch(1, who, q.0, q.1));
                 } else {
@@ -137,7 +137,7 @@ impl Map {
                     e.down = old_down;
                     e.set_cur(q, s);
                     e.from = e.cur;
-                    (e.since, e.dur, self.went) = (now.max(1), STICK_TURN, now);
+                    (e.since, e.dur, self.went) = (Some(now), STICK_TURN, now);
                 }
             }
         }
@@ -146,29 +146,30 @@ impl Map {
     fn lift(&mut self, now: u64, s: (f32, f32)) {
         for (i, e) in self.all.iter_mut().enumerate() {
             let p = match e.does { Does::Swipe => e.swipe(now, s), Does::Stick => e.stick_at(now, s), _ => e.first(s) };
-            let there = if e.does == Does::Swipe { e.since != 0 } else { e.down != 0 };
-            (e.down, e.since, e.dur, e.cur) = (0, 0, 0, [0., 0.]);
+            let there = if e.does == Does::Swipe { e.since.is_some() } else { e.down != 0 };
+            (e.down, e.since, e.dur, e.cur) = (0, None, 0, [0., 0.]);
             if there { self.out.push(if let Does::Key(c) = e.does { Act::Key(1, c) } else { Act::Touch(1, i as i32 + 1, p.0, p.1) }); }
         }
     }
     fn go(&mut self, now: u64, s: (f32, f32)) -> u64 {
-        if self.all.iter().all(|e| e.since == 0) { return u64::MAX; }
-        if now < self.went + PACE { return self.went + PACE - now; }
+        if self.all.iter().all(|e| e.since.is_none()) { return u64::MAX; }
+        if now < self.went.saturating_add(PACE) { return self.went.saturating_add(PACE) - now; }
         self.went = now;
-        for (i, e) in self.all.iter_mut().enumerate().filter(|e| e.1.since != 0) {
+        for (i, e) in self.all.iter_mut().enumerate().filter(|e| e.1.since.is_some()) {
             let who = i as i32 + 1;
+            let since = e.since.unwrap();
             if e.does == Does::Stick {
                 let p = e.stick_at(now, s);
                 e.set_cur(p, s);
                 self.out.push(Act::Touch(2, who, p.0, p.1));
-                if now >= e.since + e.dur { e.since = 0; e.dur = 0; }
+                if now >= since.saturating_add(e.dur) { e.since = None; e.dur = 0; }
             } else {
                 let p = e.swipe(now, s);
                 self.out.push(Act::Touch(2, who, p.0, p.1));
-                if now >= e.since + WAY { e.since = 0; self.out.push(Act::Touch(1, who, p.0, p.1)); }
+                if now >= since.saturating_add(WAY) { e.since = None; self.out.push(Act::Touch(1, who, p.0, p.1)); }
             }
         }
-        if self.all.iter().any(|e| e.since != 0) { PACE } else { u64::MAX }
+        if self.all.iter().any(|e| e.since.is_some()) { PACE } else { u64::MAX }
     }
 }
 
@@ -315,6 +316,36 @@ mod tests {
         assert_eq!(key(&mut m, 1, 32, 5090).1, vec![]);
         near(&go(&mut m, 5114).1, &[Touch(2, 1, 60., 200.)]);
         near(&key(&mut m, 1, 29, 5120).1, &[Touch(2, 1, 60., 200.), Touch(1, 1, 60., 200.)]);
+    }
+
+    #[test]
+    fn keymap_animation_deadline_property() {
+        // Property: for any start timestamp t0 (including t0 = 0), stepping at exact deadline t0 + dur
+        // must finish the stick or swipe animation (returning u64::MAX) and keep all touch points in bounds.
+        for &t0 in &[0u64, 1, 7, PACE - 1, PACE, 1_000_000, 9_876_543_210] {
+            let mut ms = map("stick 51 29 47 32 0.5 0.5 0.2");
+            assert!(ms.key(0, 51, 0, t0, S));
+            ms.out.clear();
+            let d = ms.go(t0 + STICK_WAY, S);
+            assert_eq!(d, u64::MAX, "stick did not finish at exact deadline for t0={t0}");
+            let acts = std::mem::take(&mut ms.out);
+            near(&acts, &[Touch(2, 1, 100., 160.)]);
+            // Turn at t0 + STICK_WAY and finish at exact turn deadline
+            let t1 = t0 + STICK_WAY + 10_000_000;
+            assert!(ms.key(0, 32, 0, t1, S));
+            assert_eq!(ms.go(t1 + STICK_TURN, S), u64::MAX, "stick turn did not finish at deadline for t0={t0}");
+            for a in std::mem::take(&mut ms.out) {
+                if let Touch(_, _, x, y) = a { assert!(x >= 0. && x < S.0 && y >= 0. && y < S.1); }
+            }
+
+            let mut mw = map("swipe 45 0.1 0.5 0.9 0.5");
+            assert!(mw.key(0, 45, 0, t0, S));
+            mw.out.clear();
+            let dw = mw.go(t0 + WAY, S);
+            assert_eq!(dw, u64::MAX, "swipe did not finish at exact deadline for t0={t0}");
+            let wacts = std::mem::take(&mut mw.out);
+            near(&wacts, &[Touch(2, 1, 180., 200.), Touch(1, 1, 180., 200.)]);
+        }
     }
     #[test]
     fn keymap_swipes() {

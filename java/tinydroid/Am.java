@@ -213,6 +213,8 @@ public abstract class Am extends IActivityManager.Stub {
     private final HashMap<ComponentName, Intent> put = new HashMap<>();
     public ComponentName startService(IApplicationThread c, Intent i, String type, boolean fg, String pkg, String feat, int user) {
         try {
+            ComponentName g = Gms.startService(i);
+            if (g != null) return g;
             ServiceInfo x = find(i, type);
             if (x == null) return null;
             ComponentName n = new ComponentName(x.packageName, x.name);

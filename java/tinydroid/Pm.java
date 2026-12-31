@@ -238,7 +238,7 @@ public abstract class Pm extends IPackageManager.Stub {
         return new ParceledListSlice<>(l);
     }
     public int getPackageUid(String n, int flags, int user) { if (Gms.ownsPkg(n)) return Gms.uid(n); return pkg(n) == null ? -1 : "android".equals(n) ? 1000 : UID; }
-    public String[] getPackagesForUid(int uid) { return uid == UID && app != null ? new String[] { app.packageName } : uid == 1000 ? new String[] { "android" } : null; }
+    public String[] getPackagesForUid(int uid) { String[] g = Gms.pkgForUid(uid); if (g != null) return g; return uid == UID && app != null ? new String[] { app.packageName } : uid == 1000 ? new String[] { "android" } : null; }
     // whoever gives a list gets as many answers
     public String[] getNamesForUids(int[] u) { String[] r = new String[u.length]; for (int i = 0; i < r.length; i++) r[i] = getNameForUid(u[i]); return r; }
     public String[] currentToCanonicalPackageNames(String[] n) { return n.clone(); }
@@ -273,14 +273,14 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     /** Code is interpreted from the file that it is in, there is nothing to prepare. */
     public void registerDexModule(String pkg, String path, boolean shared, android.content.pm.IDexModuleRegisterCallback cb) { if (cb != null) try { cb.onDexModuleRegistered(path, true, "Dex module registered successfully"); } catch (android.os.RemoteException e) { } }
-    public boolean isPackageAvailable(String n, int user) { return pkg(n) != null; }
+    public boolean isPackageAvailable(String n, int user) { return Gms.ownsPkg(n) || pkg(n) != null; }
     public int checkSignatures(String a, String b) { return !there(a) || !there(b) ? PackageManager.SIGNATURE_UNKNOWN_PACKAGE : a.equals(b) ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH; }
     public int checkUidSignatures(int a, int b) { return a == b ? 0 : -3; }
     private static boolean signed(PackageParser.Package p, byte[] cert, int type) { return p != null && (type == PackageManager.CERT_INPUT_RAW_X509 ? p.mSigningDetails.hasCertificate(cert) : type == PackageManager.CERT_INPUT_SHA256 && p.mSigningDetails.hasSha256Certificate(cert)); }
     public boolean hasSigningCertificate(String n, byte[] cert, int type) { return signed(pkg(n), cert, type); }
     public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { String[] n = getPackagesForUid(uid); return n != null && signed(pkg(n[0]), cert, type); }
     /** Does the app that asks know this package? */
-    boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || n != null && seen(n) != null; }
+    boolean there(String n) { return "android".equals(n) || Gms.ownsPkg(n) || app != null && app.packageName.equals(n) || n != null && seen(n) != null; }
     public String getInstallerPackageName(String n) {
         Apps.App a = n == null ? null : seen(n);
         if (a == null && !there(n)) throw new IllegalArgumentException("Unknown package: " + n);

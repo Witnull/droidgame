@@ -1597,4 +1597,37 @@ mod roadmap_tests {
         assert_eq!((ev_up[0].0, ev_up[1].0), (2, 1));
         assert!((ev_up[1].2 - (cx + rad)).abs() < 1.0);
     }
+
+    #[test]
+    fn keymap_sticks_zero_timestamp_and_deadline_property() {
+        let s = (200.0f32, 400.0f32);
+        // Exact reproduction of keymap::tests::keymap_sticks starting at t0 = 0
+        let mut m = tinydroid_core::keymap::Map::default();
+        m.load_text("stick 51 29 47 32 0.5 0.5 0.2");
+        assert_eq!(m.sim_key(0, 51, 0, s).1, vec![(0, 1, 100., 200.)]);
+        let (d0, mv0) = m.sim_go(24_000_000, s);
+        assert_eq!(d0, 8_000_000);
+        assert!((mv0[0].2 - 100.).abs() < 0.1 && (mv0[0].3 - 180.).abs() < 0.1);
+        let (next_d, acts) = m.sim_go(48_000_000, s);
+        assert_eq!(next_d, u64::MAX);
+        assert!((acts[0].2 - 100.).abs() < 0.1 && (acts[0].3 - 160.).abs() < 0.1);
+
+        // Property across start timestamps (including 0, 1, PACE, large values) for stick and swipe
+        for &t0 in &[0u64, 1, 7, 7_999_999, 8_000_000, 1_000_000, 9_876_543_210] {
+            let mut ms = tinydroid_core::keymap::Map::default();
+            ms.load_text("stick 51 29 47 32 0.5 0.5 0.2");
+            assert!(ms.sim_key(0, 51, t0, s).0);
+            let (d, evs) = ms.sim_go(t0 + 48_000_000, s);
+            assert_eq!(d, u64::MAX, "stick did not finish at exact deadline for t0={t0}");
+            assert!((evs[0].2 - 100.).abs() < 0.1 && (evs[0].3 - 160.).abs() < 0.1);
+
+            let mut mw = tinydroid_core::keymap::Map::default();
+            mw.load_text("swipe 45 0.1 0.5 0.9 0.5");
+            assert!(mw.sim_key(0, 45, t0, s).0);
+            let (dw, wevs) = mw.sim_go(t0 + 150_000_000, s);
+            assert_eq!(dw, u64::MAX, "swipe did not finish at exact deadline for t0={t0}");
+            assert_eq!(wevs.len(), 2);
+            assert_eq!((wevs[0].0, wevs[1].0), (2, 1));
+        }
+    }
 }

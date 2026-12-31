@@ -931,7 +931,7 @@ fn sharp(o: &Opt, data: &str) -> Option<(i32, i32, i32)> {
 fn settle(o: &mut Opt) {
     use os::window as w;
     // whoever hands its window over has chosen the folder already: an app must not look for itself in another one
-    let same = if o.from != 0 || o.age != 0. { std::env::var("TINYDROID_DATA").ok().filter(|d| std::path::Path::new(d).is_dir()) } else { None };
+    let same = if (o.from != 0 || o.age != 0.) && !o.swap { std::env::var("TINYDROID_DATA").ok().filter(|d| std::path::Path::new(d).is_dir()) } else { None };
     if let Some(d) = same { o.data = d; } else {
         // a folder that belongs to all users cannot be written to. One that somebody looks at just now (a scanner for viruses) can, a moment later
         let can = |d: &str| std::fs::create_dir_all(format!("{d}/data/cache")).is_ok() && std::fs::write(format!("{d}/data/cache/.w"), "").is_ok();
@@ -1122,10 +1122,12 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 Ask::SwitchSession(target, new_window) => {
                     let cur = o.session.clone().unwrap_or_default();
                     let target_data = session::data_dir_in(&session_home, &target).to_string_lossy().into_owned();
+                    let mut args = vec!["--session".into(), target.clone()];
+                    if !o.sys.is_empty() { args.extend(["--sys".into(), o.sys.clone()]); }
                     if new_window {
                         if !w::focus_folder(&target_data) {
                             if let Ok(exe) = std::env::current_exe() {
-                                let _ = std::process::Command::new(exe).args(["--session", &target]).spawn();
+                                let _ = std::process::Command::new(exe).args(&args).env_remove("TINYDROID_DATA").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
                             }
                         }
                     } else if target == cur {
@@ -1148,7 +1150,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                         if !cur.is_empty() { session::clear_run_in(&session_home, &cur, std::process::id()); }
                         tinydroid_core::hands::halt();
                         leave(&mut m);
-                        w::switch_to(&["--session".into(), target]);
+                        w::switch_to(&args);
                     }
                 }
                 Ask::NewSession => {
@@ -1156,11 +1158,13 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                     match session::create_in(&session_home, &name) {
                         Ok(_) => {
                             let cur = o.session.clone().unwrap_or_default();
+                            let mut args = vec!["--session".into(), name.clone()];
+                            if !o.sys.is_empty() { args.extend(["--sys".into(), o.sys.clone()]); }
                             session::set_active_in(&session_home, &name);
                             if !cur.is_empty() { session::clear_run_in(&session_home, &cur, std::process::id()); }
                             tinydroid_core::hands::halt();
                             leave(&mut m);
-                            w::switch_to(&["--session".into(), name]);
+                            w::switch_to(&args);
                         }
                         Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &e, 4000),
                     }
@@ -1168,7 +1172,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 Ask::OpenManager => {
                     let mgr = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("manydroid.exe")));
                     if let Some(p) = mgr.filter(|p| p.is_file()) {
-                        let _ = std::process::Command::new(p).spawn();
+                        let _ = std::process::Command::new(p).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
                     } else {
                         let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", "http://localhost:9100/"]).spawn();
                     }
@@ -1187,8 +1191,10 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                             m.vm.ext.files.fs.sync();
                             match session::migrate_home_in(&base, &session_home, &dest_path) {
                                 Ok(_) => {
+                                    let mut args = vec!["--session".into(), cur];
+                                    if !o.sys.is_empty() { args.extend(["--sys".into(), o.sys.clone()]); }
                                     leave(&mut m);
-                                    w::switch_to(&["--session".into(), cur]);
+                                    w::switch_to(&args);
                                 }
                                 Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Migration failed: {e}"), 6000),
                             }

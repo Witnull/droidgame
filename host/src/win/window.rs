@@ -1079,7 +1079,7 @@ pub fn switch_to(args: &[String]) -> ! {
     let from = if t.shown { t.wnd } else { t.old };
     one::let_go();
     let exe = std::env::current_exe();
-    let c = exe.and_then(|p| std::process::Command::new(p).args(args).args(["--from", &from.to_string(), "--swap"]).spawn());
+    let c = exe.and_then(|p| std::process::Command::new(p).args(args).args(["--from", &from.to_string(), "--swap"]).env_remove("TINYDROID_DATA").env_remove("TINYDROID_LEFT").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn());
     let c = match c { Ok(c) => c, Err(e) => { say(&[&tr!("Tinydroid can't start itself again: {0}", e)]); std::process::exit(1) } };
     use std::os::windows::io::IntoRawHandle;
     t.next = c.into_raw_handle() as H;

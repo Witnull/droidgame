@@ -262,6 +262,8 @@ impl Home {
         k.arg(if c["network"] == json!(false) { "--offline" } else { "--net" });
         k.stdin(Stdio::null()).current_dir(&p);
         if native {
+            k.stdout(Stdio::null()).stderr(Stdio::null());
+            os::detach_gui(&mut k);
             let mut child = k.spawn().map_err(|x| format!("{}: {x}", self.engine.display()))?;
             let run = json!({ "pid": child.id(), "mode": "native", "screen": 0, "adb": c["adb"], "since": now() });
             write(&p.join("run.json"), &run)?;

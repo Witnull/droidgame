@@ -10,6 +10,7 @@ mod sys {
     use super::*;
     /// The device outlives the manager: it gets a session of its own
     pub fn detach(c: &mut Command) { use std::os::unix::process::CommandExt; unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); } }
+    pub fn detach_gui(c: &mut Command) { detach(c); }
     /// Is this process still the device with this folder? A number can belong to somebody else by now.
     pub fn alive(pid: u32, data: &Path) -> bool {
         let d = data.to_string_lossy();
@@ -59,6 +60,7 @@ mod sys {
     }
     /// No console, a group of its own; and what this program writes to stays with it. A device would inherit that, too, and whoever reads what a command prints would wait for as long as the device runs
     pub fn detach(c: &mut Command) { c.creation_flags(0x0800_0000 | 0x200); for k in [-10i32, -11, -12] { unsafe { SetHandleInformation(GetStdHandle(k as u32), 1, 0); } } }
+    pub fn detach_gui(c: &mut Command) { c.creation_flags(0x200); for k in [-10i32, -11, -12] { unsafe { SetHandleInformation(GetStdHandle(k as u32), 1, 0); } } }
     fn list() -> Vec<(u32, u32, bool)> {
         unsafe {
             let l = CreateToolhelp32Snapshot(2, 0);

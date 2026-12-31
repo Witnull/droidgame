@@ -42,6 +42,7 @@ const DIM: u32 = 0x8f7d6b;
 const LIT: u32 = 0x5c3a24;
 const PRESS: u32 = 0x7a4d30;
 const SEP: u32 = 0x453226;
+const ACCENT: u32 = 0x50d860;
 const ANIM_TIMER: usize = 9;
 /// The successor shows itself: this process is not needed any more.
 const GONE: u32 = 0x8001;
@@ -323,7 +324,7 @@ pub fn show(all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool) {
     if t.shown && (t.whole || fits()) { carry::go(job(Some(parts)), t.when); }
 }
 const BOTTOM: i32 = 2;
-const SIDE_BTNS: i32 = 10;
+const SIDE_BTNS: i32 = 11;
 const RATES: [u32; 5] = [0, 30, 60, 90, 120];
 pub fn button_center(c: Rect, i: i32) -> (i32, i32) {
     let d = dpi();
@@ -371,8 +372,9 @@ fn tip_text(i: i32, t: &State) -> String {
         7 => if t.muted { "Unmute" } else { "Mute" }.into(),
         8 => "Screenshot".into(),
         9 => if t.net { tr!("Network on") } else { tr!("Network off") }.into(),
-        10 => if t.fps == 0 { tr!("Dynamic FPS").to_string() } else { format!("{} FPS", t.fps) },
-        11 => if t.big { tr!("Window") } else { tr!("Full screen") }.into(),
+        10 => match &t.update_sha { Some(s) => format!("Install update ({s})"), None => "Check for updates".into() },
+        11 => if t.fps == 0 { tr!("Dynamic FPS").to_string() } else { format!("{} FPS", t.fps) },
+        12 => if t.big { tr!("Window") } else { tr!("Full screen") }.into(),
         _ => String::new(),
     }
 }
@@ -391,8 +393,9 @@ unsafe fn draw_icon(dc: H, id: i32, r: Rect, col: u32, bg: u32, t: &State) {
         7 => if t.muted { 12 } else { 6 },
         8 => 7,
         9 => if !t.net { 13 } else { 8 },
-        10 => 9,
-        11 => if t.big { 14 } else { 10 },
+        10 => 16,
+        11 => 9,
+        12 => if t.big { 14 } else { 10 },
         _ => return,
     };
     super::svg::draw(dc, idx, cx, cy, sz, col, bg);
@@ -429,8 +432,17 @@ unsafe fn draw_bar(dc: H) {
             SelectObject(dc, old_b);
             SelectObject(dc, old_p);
         }
-        let col = if (i == 9 && !t.net) || (i == 7 && t.muted) { DIM } else { LIGHT };
+        let col = if i == 10 && t.update_sha.is_some() { ACCENT } else if (i == 9 && !t.net) || (i == 7 && t.muted) { DIM } else { LIGHT };
         draw_icon(dc, i, r, col, bg, t);
+        if i == 10 && t.update_sha.is_some() {
+            let dot = CreateSolidBrush(ACCENT);
+            let old_p = SelectObject(dc, npen);
+            let old_b = SelectObject(dc, dot);
+            RoundRect(dc, r.r - 10, r.t + 5, r.r - 4, r.t + 11, 6, 6);
+            SelectObject(dc, old_b);
+            SelectObject(dc, old_p);
+            DeleteObject(dot);
+        }
     }
     if bt < t.client.1 && t.hover >= 0 {
         let tip = tip_text(t.hover, t);
@@ -464,16 +476,17 @@ unsafe fn choose() {
     let t = s();
     let m = CreatePopupMenu();
     if m == 0 { return; }
-    for (i, r) in RATES.iter().enumerate() { AppendMenuW(m, if *r == t.fps { 8 } else { 0 }, i + 1, wide(&if *r == 0 { tr!("Dynamic (follows the monitor, as needed)").to_string() } else { format!("{r} FPS") }).as_ptr()); }
     let more = |f: u32, id: usize, x: &str| { AppendMenuW(m, f, id, wide(x).as_ptr()); };
+    let upd_lbl = match &t.update_sha { Some(s) => format!("Install update ({s})"), None => "Check for updates".into() };
+    more(0, 16, &upd_lbl);
+    more(0x800, 0, "");
+    for (i, r) in RATES.iter().enumerate() { AppendMenuW(m, if *r == t.fps { 8 } else { 0 }, i + 1, wide(&if *r == 0 { tr!("Dynamic (follows the monitor, as needed)").to_string() } else { format!("{r} FPS") }).as_ptr()); }
     more(0x800, 0, "");
     for (i, x) in [tr!("Game mode: automatic"), tr!("Game mode: on"), tr!("Game mode: off")].iter().enumerate() { more(if t.how == i as u8 { 8 } else { 0 }, 20 + i, x); }
     more(0x800, 0, "");
     more(if t.anim { 8 } else { 0 }, 15, "UI animations");
-    let upd_lbl = match &t.update_sha { Some(s) => format!("Install update ({s})"), None => "Check for updates".into() };
-    more(0, 16, &upd_lbl);
     for (id, x, key) in [(10, tr!("Rotate screen"), "Ctrl+R"), (11, tr!("Show FPS"), "F10"), (12, if t.big { tr!("Exit full screen") } else { tr!("Full screen") }, "F11"), (13, "Volume Up", ""), (14, "Volume Down", "")] { let lbl = if key.is_empty() { x.to_string() } else { format!("{x}\t{key}") }; more(0, id, &lbl); }
-    let r = btn_rect(10);
+    let r = btn_rect(11);
     let mut p = Point { x: r.l - 4, y: r.t.max(8) };
     ClientToScreen(t.wnd, &mut p);
     let i = TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0);
@@ -561,7 +574,7 @@ pub fn pick_folder(title: &str) -> Option<String> {
         ok.then(|| String::from_utf16_lossy(&out[..out.iter().position(|c| *c == 0).unwrap_or(0)]))
     })
 }
-pub fn update_ready(sha: Option<String>) { s().update_sha = sha; }
+pub fn update_ready(sha: Option<String>) { let t = s(); t.update_sha = sha; if t.shown { bar_changed(); } }
 pub fn muted(on: bool) { let t = s(); if t.muted != on { t.muted = on; if t.shown { bar_changed(); } } }
 /// Which of the three was chosen for games: 0 as the app is, 1 always, 2 never
 pub fn chosen(n: u8) { s().how = n; }
@@ -731,8 +744,9 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                     7 => t.asks.push(Ask::Mute),
                     8 => t.asks.push(Ask::Shot),
                     9 => t.asks.push(Ask::Net),
-                    10 => choose(),
-                    11 => toggle(),
+                    10 => t.asks.push(Ask::Update),
+                    11 => choose(),
+                    12 => toggle(),
                     _ => {}
                 }
             }

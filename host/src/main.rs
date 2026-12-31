@@ -991,9 +991,9 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     let upd_msg: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
     let upd_exit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut upd_pending: Option<(String, String)> = None;
-    if o.cfg.net && o.open.is_none() {
+    if o.cfg.net && o.age == 0. {
         let f = upd_found.clone();
-        update::check_async(move |sha, url| { *f.lock().unwrap() = Some((sha, url)); });
+        update::check_async(move |sha, url| { *f.lock().unwrap() = Some((sha, url)); w::wake(); });
     }
     // what became of the app before this one
     let mut died = o.died.as_ref().map(|c| tr!("The app stopped while opening (code {0}).", c)).or_else(|| Some(match (o.rose?.0 == os::STUCK, o.open.is_some()) {
@@ -1227,7 +1227,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         if now >= next {
             next = now + std::time::Duration::from_secs(1);
             if let Some((sha, url)) = upd_found.lock().unwrap().take() {
-                tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Update available ({sha}) — click Settings to install"), 6000);
+                tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Update available ({sha}) — click Update or Settings to install"), 6000);
                 w::update_ready(Some(sha.clone()));
                 upd_pending = Some((sha, url));
             }

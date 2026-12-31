@@ -866,7 +866,7 @@ mod tests {
     fn invalidate_framebuffer_is_noop_in_host_table() {
         for name in ["glInvalidateFramebuffer", "glInvalidateSubFramebuffer"] {
             let f = super::OWN.iter().find(|x| x.0 == name).map(|x| x.1).expect("must intercept");
-            let mut ctx = super::Context::new(3);
+            let mut ctx = super::Context::new(3, None);
             assert_eq!(f(&mut ctx, &super::A::default()), 0);
             assert_eq!(ctx.err, 0);
         }

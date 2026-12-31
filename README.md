@@ -50,6 +50,8 @@ https://github.com/user-attachments/assets/767933862-a68f3520-8ac1-43ae-a1c1-fac
 This repository is a fork of [zhinea/tinydroid](https://github.com/zhinea/tinydroid) combining [Manydroid](https://github.com/MaxUaLLM/manydroid) multi-instance workflows with gaming, performance, and desktop UX upgrades:
 
 - **ARM64 JIT & Graphics Upgrades**
+  - **Windows ANGLE-on-Vulkan OpenGL ES 3.2** backend with native hardware ASTC LDR support, persistent shader blob caching, fence-synced swapchain presentation, and a WGL fallback toggle in Settings.
+  - Native Android **Vulkan (`libvulkan.so`) passthrough** directly to the host Vulkan driver.
   - 16-entry, 256-byte-aligned Return Address Stack (`RAS`) in the ARM64→x86-64 JIT for faster indirect/return dispatch, plus expanded native worker concurrency (`16` JIT hands).
   - Full software OpenGL ES **ASTC LDR** texture decoding across all 28 ASTC block sizes for CPU-rendered fallback.
   - Automatic discrete GPU selection (NVIDIA Optimus / AMD Switchable), expanded game-mode heap limits, and 60–120 FPS / dynamic pacing.
@@ -57,10 +59,10 @@ This repository is a fork of [zhinea/tinydroid](https://github.com/zhinea/tinydr
   - Built-in **Sessions pop-out UI** inside `tinydroid.exe` to **Switch**, open in a **New Window**, **Create**, **Duplicate**, **Rename**, and **Delete** isolated device sessions—synced with `manydroid`.
   - Self-contained portable data folder layout inside the extracted directory (delete the folder to uninstall cleanly), plus one-click **smart folder migration**.
 - **Refined Native Windows UI & Auto-Updates**
-  - Compact bottom bar + collapsible right-hand **Lucide SVG** toolbar (APK picker, keymap editor, rotate, vertical volume slider popout in both Windows and `--serve` web UI, screenshot, network toggle, FPS & game mode settings, fullscreen, and optional smooth animations).
+  - Streamlined compact bottom bar + collapsible, rotation-safe right-hand **Lucide SVG** toolbar (APK picker, keymap editor, rotate, vertical volume slider popout in both Windows and `--serve` web UI, screenshot, network toggle, FPS & graphics settings, fullscreen, and optional smooth animations).
   - Dedicated **Update** button with live badge checking the latest GitHub Actions build and performing clean, zero-residue in-place updates on restart.
 - **Game Compatibility, Controls & WebView Reliability**
-  - Upgraded on-screen **keymap editor** (drag, scale, delete badge, adjustable opacity, HUD) with smooth **WASD swipe-and-hold** virtual stick control and built-in presets (`moba`, `racing`, `rpg`).
+  - Upgraded on-screen **keymap editor** (`+Key` click-to-assign flow, drag, scale, delete badge, adjustable opacity, HUD) with keyboard & **mouse button** bindings (`LMB`, `RMB`, `MMB`, `M4`, `M5`), smooth **WASD swipe-and-hold** virtual stick control, and built-in presets (`moba`, `racing`, `rpg`).
   - Android 11+ `<queries>` manifest visibility and second-process `startService` support (with provider-backed service deferral).
   - Automatic **Windows Edge WebView2** fallback when Google Chrome/Chromium isn't installed (avoiding headless Brave hangs and Shields blocking in-app login challenges).
   - Direct install for `.apk`, `.xapk`, `.apks`, `.apkm`, `.apk+`, and split `.zip` bundles.

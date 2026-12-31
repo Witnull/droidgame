@@ -32,7 +32,7 @@ pub fn open(big: bool) -> Result<Box<dyn Driver>, String> {
         let inst = GetModuleHandleW(std::ptr::null());
         let name = wide("Tinydroid OpenGL");
         // a drawing context of its own (CS_OWNDC): it keeps the pixel format for as long as the window is there
-        RegisterClassExW(&WndClass { size: std::mem::size_of::<WndClass>() as u32, style: 0x20, f: still, cx: 0, wx: 0, inst, icon: 0, cursor: 0, back: 0, menu: 0, name: name.as_ptr(), small: 0 });
+        RegisterClassExW(&WndClass { size: std::mem::size_of::<WndClass>() as u32, style: 0x20, f: still, cx: 0, wx: 0, inst, icon: 0, cursor: LoadCursorW(0, 32512), back: 0, menu: 0, name: name.as_ptr(), small: 0 });
         let wnd = CreateWindowExW(0, name.as_ptr(), name.as_ptr(), 0x8000_0000, 0, 0, 1, 1, 0, 0, inst, 0);
         w.dc = GetDC(wnd);
         if w.dc == 0 { return Err("no window for OpenGL".into()); }

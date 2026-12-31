@@ -458,7 +458,7 @@ public abstract class Wm extends IWindowManager.Stub {
         }
         return null;
     }
-    private static void home(int action) { if (action != 1) return; if (Pm.get().home()) Atm.get().home(); else Atm.get().leave("home"); }
+    private static void home(int action) { if (action != 1) return; if (Pm.get().home()) { if (!Atm.get().atHomeRoot()) Atm.get().home(); } else Atm.get().leave("home"); }
     /** With the key Meta held down, Enter goes home and Backspace goes back; the key comes up as what it went down. */
     private int shortcut, shortcutFor;
     private int shortcut(int action, int key, int meta) {
@@ -524,6 +524,7 @@ public abstract class Wm extends IWindowManager.Stub {
     }
     private void press(int action, int key, long down, long time, int meta) {
         if (early.isEmpty() && !coming()) { pressed(action, key, down, time, meta); return; }
+        if (early.size() >= 8) return;
         if (early.isEmpty()) { since = SystemClock.uptimeMillis(); new Handler(Boot.looper).postDelayed(turn, 20); }
         early.add(() -> pressed(action, key, down, time, meta));
     }

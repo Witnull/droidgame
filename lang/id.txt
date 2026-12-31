@@ -950,9 +950,6 @@ Aplikasi Android
 All files
 Semua berkas
 
-Too many files at once. Drag in a few at a time, or the folder they are in.
-Terlalu banyak berkas sekaligus. Tarik sedikit demi sedikit, atau tarik foldernya.
-
 The file can't be opened.
 Berkas tidak bisa dibuka.
 

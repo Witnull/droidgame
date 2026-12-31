@@ -204,6 +204,7 @@ pub fn meet(mut have: bool, files: &[String]) -> Option<i32> {
                     }
                     continue;
                 }
+                if v == 0 { continue; }
                 if v != version() && !stays {
                     let old = if v >= 1_000_000_000 { tr!("Tinydroid {0} is still open.", format!("{}.{}.{}", v / 1_000_000 % 1000, v / 1000 % 1000, v % 1000)) } else { tr!("Another version of Tinydroid is still open.").into() };
                     stays = ask(&[&old, &tr!("Close it and open Tinydroid {0}?", env!("CARGO_PKG_VERSION"))], 0x24) != 6;

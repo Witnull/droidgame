@@ -10,14 +10,15 @@ use std::time::{Duration, Instant};
 
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
-pub enum Ask { Install(String), Say(String), Link(String), Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Volume(u8, bool), Shot, Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), OpenManager, ChangeHome, Close }
+pub enum Ask { Install(String), Say(String), Link(String), Home, Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Volume(u8, bool), Shot, Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), OpenManager, ChangeHome, Close }
 enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, side: i32, client: (i32, i32), at: Rect,
     input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
     whole: bool, need: Option<Instant>, came: Option<Instant>, alone: Option<Instant>, parts: carry::Parts, again: Rect,
     when: i64, about: bool,
-    net: bool, muted: bool, vol: u8, last_vol: u8, vol_wnd: H, vol_drag: bool, vol_hover_mute: bool, vol_closed: Option<Instant>, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, session: String, fps: u32, shown: bool, old: H, font: H, leaving: bool, modal: bool, busy: bool,
+    net: bool, muted: bool, vol: u8, last_vol: u8, vol_wnd: H, vol_drag: bool, vol_hover_mute: bool, vol_closed: Option<Instant>, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, session: String, fps: u32, shown: bool, old: H, font: H, leaving: bool, closing: bool, modal: bool, busy: bool,
+    btn_at: [Option<Instant>; (BOTTOM + SIDE_BTNS) as usize],
     turn: Option<*mut dyn FnMut() -> u64>, helper: H, first: Option<Instant>, drawn: bool, next: H,
     place: Rect,
     big: bool, wish: bool, up: bool, back: Rect,
@@ -28,7 +29,7 @@ struct State {
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 30, side: 36, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
-    net: true, muted: false, vol: 100, last_vol: 100, vol_wnd: 0, vol_drag: false, vol_hover_mute: false, vol_closed: None, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
+    net: true, muted: false, vol: 100, last_vol: 100, vol_wnd: 0, vol_drag: false, vol_hover_mute: false, vol_closed: None, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, closing: false, modal: false, busy: false, btn_at: [None; (BOTTOM + SIDE_BTNS) as usize], turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
     big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
 };
 #[allow(static_mut_refs)]
@@ -161,6 +162,12 @@ unsafe fn follow() {
     layout();
     InvalidateRect(t.wnd, std::ptr::null(), 0);
 }
+unsafe fn reset_cursor() {
+    let t = s();
+    t.gone = false;
+    t.moved = Some(Instant::now());
+    SetCursor(LoadCursorW(0, 32512));
+}
 /// The whole monitor for the picture, or a window again. The device stays as it is.
 unsafe fn fill(on: bool) {
     let t = s();
@@ -178,6 +185,7 @@ unsafe fn fill(on: bool) {
         SetWindowPos(t.wnd, 0, b.l, b.t, b.r - b.l, b.b - b.t, 0x24);
         // it may have been turned meanwhile
         if (b.r - b.l > b.b - b.t) != (t.dev.0 > t.dev.1) { shape(b); }
+        reset_cursor();
     }
     layout();
     InvalidateRect(t.wnd, std::ptr::null(), 0);
@@ -325,7 +333,49 @@ pub fn show(all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool) {
 }
 const BOTTOM: i32 = 2;
 const SIDE_BTNS: i32 = 11;
+const BTN_COOLDOWN_MS: [u64; (BOTTOM + SIDE_BTNS) as usize] = [120, 250, 120, 250, 300, 250, 350, 0, 500, 500, 500, 250, 250];
 const RATES: [u32; 5] = [0, 30, 60, 90, 120];
+fn cooldown_ok(last: Option<Instant>, now: Instant, min_ms: u64) -> bool {
+    min_ms == 0 || last.map_or(true, |t| now.saturating_duration_since(t) >= Duration::from_millis(min_ms))
+}
+fn btn_ready(i: i32) -> bool {
+    let idx = i as usize;
+    if idx >= BTN_COOLDOWN_MS.len() { return true; }
+    let t = s();
+    let now = Instant::now();
+    if !cooldown_ok(t.btn_at[idx], now, BTN_COOLDOWN_MS[idx]) { return false; }
+    t.btn_at[idx] = Some(now);
+    true
+}
+fn push_ask(asks: &mut Vec<Ask>, ask: Ask) {
+    match &ask {
+        Ask::Home => asks.retain(|a| !matches!(a, Ask::Home)),
+        Ask::Net => asks.retain(|a| !matches!(a, Ask::Net)),
+        Ask::Turn => asks.retain(|a| !matches!(a, Ask::Turn)),
+        Ask::Meter => asks.retain(|a| !matches!(a, Ask::Meter)),
+        Ask::Keymap => asks.retain(|a| !matches!(a, Ask::Keymap)),
+        Ask::Shot => asks.retain(|a| !matches!(a, Ask::Shot)),
+        Ask::Update => asks.retain(|a| !matches!(a, Ask::Update)),
+        Ask::Full(_) => asks.retain(|a| !matches!(a, Ask::Full(_))),
+        Ask::Fps(_) => asks.retain(|a| !matches!(a, Ask::Fps(_))),
+        Ask::Game(_) => asks.retain(|a| !matches!(a, Ask::Game(_))),
+        Ask::Volume(_, _) => asks.retain(|a| !matches!(a, Ask::Volume(_, _))),
+        Ask::OpenManager => asks.retain(|a| !matches!(a, Ask::OpenManager)),
+        Ask::ChangeHome => asks.retain(|a| !matches!(a, Ask::ChangeHome)),
+        Ask::SwitchSession(_, _) => asks.retain(|a| !matches!(a, Ask::SwitchSession(_, _))),
+        Ask::NewSession(_) => asks.retain(|a| !matches!(a, Ask::NewSession(_))),
+        Ask::Close => {
+            if asks.iter().filter(|a| matches!(a, Ask::Close)).count() >= 2 { return; }
+        }
+        _ => {}
+    }
+    asks.push(ask);
+}
+fn should_reveal(whole: bool, drawn: bool, has_old: bool, elapsed_ms: u128) -> bool {
+    if whole && (drawn || elapsed_ms > if has_old { 1500 } else { 300 }) { return true; }
+    if drawn && elapsed_ms > 600 { return true; }
+    elapsed_ms > 2500
+}
 pub fn button_center(c: Rect, i: i32) -> (i32, i32) {
     let d = dpi();
     let r = btn_rect_for((c.r, c.b), 30 * d / 96, 36 * d / 96, 1.0, false, false, false, i);
@@ -474,6 +524,8 @@ unsafe fn draw_bar(dc: H) {
 }
 unsafe fn choose() {
     let t = s();
+    if t.modal || t.leaving || t.closing { return; }
+    close_vol_flyout();
     let m = CreatePopupMenu();
     if m == 0 { return; }
     let more = |f: u32, id: usize, x: &str| { AppendMenuW(m, f, id, wide(x).as_ptr()); };
@@ -489,18 +541,22 @@ unsafe fn choose() {
     let r = btn_rect(11);
     let mut p = Point { x: r.l - 4, y: r.t.max(8) };
     ClientToScreen(t.wnd, &mut p);
-    let i = TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0);
+    t.modal = true;
+    let i = super::resting(|| TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0));
+    t.modal = false;
     DestroyMenu(m);
-    match i { 1..=5 => t.asks.push(Ask::Fps(RATES[i as usize - 1])), 10 => t.asks.push(Ask::Turn), 11 => t.asks.push(Ask::Meter), 12 => toggle(), 13 => key(24), 14 => key(25), 15 => { t.anim = !t.anim; t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(t.wnd, std::ptr::null(), 0); } 16 => t.asks.push(Ask::Update), 20..=22 => t.asks.push(Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
+    match i { 1..=5 => push_ask(&mut t.asks, Ask::Fps(RATES[i as usize - 1])), 10 => push_ask(&mut t.asks, Ask::Turn), 11 => push_ask(&mut t.asks, Ask::Meter), 12 => toggle(), 13 => key(24), 14 => key(25), 15 => { t.anim = !t.anim; t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(t.wnd, std::ptr::null(), 0); } 16 => push_ask(&mut t.asks, Ask::Update), 20..=22 => push_ask(&mut t.asks, Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
 }
 unsafe fn sessions_menu() {
     let t = s();
+    if t.modal || t.leaving || t.closing { return; }
+    close_vol_flyout();
     let cur = t.session.clone();
     t.modal = true;
     let ask = super::resting(|| super::sessions::open(t.wnd, &cur, dpi()));
     t.modal = false;
     if let Some(ask) = ask {
-        t.asks.push(ask);
+        push_ask(&mut t.asks, ask);
     }
 }
 pub fn session_name(name: &str) { s().session = name.into(); }
@@ -763,7 +819,7 @@ unsafe fn toggle_vol_flyout() {
 }
 /// Which of the three was chosen for games: 0 as the app is, 1 always, 2 never
 pub fn chosen(n: u8) { s().how = n; }
-unsafe fn toggle() { let on = !s().big; fill(on); s().asks.push(Ask::Full(on)); }
+unsafe fn toggle() { let on = !s().big; fill(on); push_ask(&mut s().asks, Ask::Full(on)); }
 /// What the device runs with now
 pub fn fps(n: u32) { let t = s(); if t.fps != n { t.fps = n; if t.shown { bar_changed(); } } }
 /// Something has happened on another thread.
@@ -842,6 +898,10 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         match m { one::WELL => return one::version() as isize, /* the next one may have another shape: what lies behind this one is seen again */ GONE => { ShowWindow(w, 0); TerminateProcess(GetCurrentProcess(), 0); } 0x0f => { let mut p: Paint = std::mem::zeroed(); BeginPaint(w, &mut p); EndPaint(w, &p); return 0; } 0x14 => return 1, /* closed before the next app is there: it goes, too */ 0x10 => { TerminateProcess(t.next, 0); TerminateProcess(GetCurrentProcess(), 0); } _ => {} }
         return DefWindowProcW(w, m, a, b);
     }
+    if t.closing {
+        match m { one::WELL => return 0, 0x0f => { let mut p: Paint = std::mem::zeroed(); BeginPaint(w, &mut p); EndPaint(w, &p); return 0; } 0x14 => return 1, 0x10 => { push_ask(&mut t.asks, Ask::Close); return 0; } _ => {} }
+        return DefWindowProcW(w, m, a, b);
+    }
     match m {
         one::WELL => return one::version() as isize,
         // from another process of this program
@@ -852,7 +912,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             match (c.kind, s.split_once('\n')) {
                 (one::LINK, Some((d, u))) if d.eq_ignore_ascii_case(&data()) => t.asks.push(Ask::Link(u.into())),
                 // (one helper at a time)
-                (one::FILES, _) if t.helper == 0 => take(&s.lines().map(String::from).collect::<Vec<_>>()),
+                (one::FILES, _) if t.helper == 0 && !DROP_BUSY.load(std::sync::atomic::Ordering::Relaxed) => take(&s.lines().map(String::from).collect::<Vec<_>>()),
                 _ => return 0,
             }
             return 1;
@@ -915,10 +975,10 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             ReleaseCapture();
             if p >= 0 { bar_changed(); }
             if d { let p = point(at.0, at.1); t.input.push(In::Touch(1, p.0, p.1)); }
-            if p >= 0 && p == i {
+            if p >= 0 && p == i && btn_ready(i) {
                 match i {
                     0 => key(4),
-                    1 => key(3),
+                    1 => push_ask(&mut t.asks, Ask::Home),
                     2 => {
                         t.collapsed = !t.collapsed;
                         if t.anim { SetTimer(w, ANIM_TIMER, 16, 0); }
@@ -926,12 +986,12 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                     }
                     3 => sessions_menu(),
                     4 => pick(None),
-                    5 => t.asks.push(Ask::Keymap),
-                    6 => t.asks.push(Ask::Turn),
+                    5 => push_ask(&mut t.asks, Ask::Keymap),
+                    6 => push_ask(&mut t.asks, Ask::Turn),
                     7 => toggle_vol_flyout(),
-                    8 => t.asks.push(Ask::Shot),
-                    9 => t.asks.push(Ask::Net),
-                    10 => t.asks.push(Ask::Update),
+                    8 => push_ask(&mut t.asks, Ask::Shot),
+                    9 => push_ask(&mut t.asks, Ask::Net),
+                    10 => push_ask(&mut t.asks, Ask::Update),
                     11 => choose(),
                     12 => toggle(),
                     _ => {}
@@ -948,7 +1008,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             InvalidateRect(w, std::ptr::null(), 0);
             return 0;
         }
-        0x215 => { if t.down { t.down = false; t.input.push(In::Touch(3, 0., 0.)); } return 0; }
+        0x215 => { if t.down { t.down = false; t.input.push(In::Touch(3, 0., 0.)); } if t.press >= 0 { t.press = -1; bar_changed(); } return 0; }
         0x2a3 => { if t.hover >= 0 { t.hover = -1; bar_changed(); } if t.up { bar_changed(); t.up = false; } return 0; }
         // a mouse that rests is in the way of a film or a game
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
@@ -959,7 +1019,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                 apply_volume(v, mu, l);
                 return 0;
             }
-            key(4);
+            if btn_ready(0) { key(4); }
             return if m == 0x20c { 1 } else { 0 };
         }
         // the wheel is a finger that drags (Wm.wheel); a touchpad sends the same in small steps, and to the side as well
@@ -985,10 +1045,10 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             let (ctrl, alt, again) = (GetKeyState(0x11) < 0, GetKeyState(0x12) < 0, b >> 30 & 1 != 0);
             if a == 0x56 && ctrl && !alt { paste(); return 0; }
             // what is for the window and not for the device
-            if a == 0x52 && ctrl && !alt { if !again { t.asks.push(Ask::Turn); } t.mute = true; return 0; }
-            if a == 0x53 && ctrl && !alt && GetKeyState(0x10) < 0 { if !again { sessions_menu(); } t.mute = true; return 0; }
-            if a == 0x7a || a == 13 && alt { if !again { toggle(); } return 0; }
-            if a == 0x79 { if !again { t.asks.push(Ask::Meter); } return 0; }
+            if a == 0x52 && ctrl && !alt { if !again && btn_ready(6) { push_ask(&mut t.asks, Ask::Turn); } t.mute = true; return 0; }
+            if a == 0x53 && ctrl && !alt && GetKeyState(0x10) < 0 { if !again && btn_ready(3) { sessions_menu(); } t.mute = true; return 0; }
+            if a == 0x7a || a == 13 && alt { if !again && btn_ready(12) { toggle(); } return 0; }
+            if a == 0x79 { if !again { push_ask(&mut t.asks, Ask::Meter); } return 0; }
             // (Ctrl+Shift+F9 is for the keys of a game and never a text: core/src/keymap.rs)
             let k = which(a, b);
             let (c, down) = match t.held.iter().find(|h| h.0 == k) { Some(h) => (h.1, true), None => (code(a, b, t.typing && !(a == 0x78 && ctrl && GetKeyState(0x10) < 0)), false) };
@@ -1021,8 +1081,8 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             if b & 8 != 0 || b == 0 { let x = if b == 0 { String::new() } else { worded(8) }; if t.half || !x.is_empty() { t.half = !x.is_empty(); t.input.push(In::Half(x)); } }
             return 0;
         }
-        0x10 => { t.asks.push(Ask::Close); return 0; }
-        0x16 => { if a != 0 { t.asks.push(Ask::Close); let e = Instant::now() + Duration::from_secs(3); while Instant::now() < e { step(); } } return 0; }
+        0x10 => { push_ask(&mut t.asks, Ask::Close); return 0; }
+        0x16 => { if a != 0 { push_ask(&mut t.asks, Ask::Close); let e = Instant::now() + Duration::from_secs(3); while Instant::now() < e { step(); } } return 0; }
         0x233 => {
             let (q, f) = (far("shell32.dll", c"DragQueryFileW"), far("shell32.dll", c"DragFinish"));
             if q != 0 && f != 0 {
@@ -1031,6 +1091,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                 let mut b = vec![0u16; 32768];
                 let l: Vec<String> = (0..q(a, u32::MAX, std::ptr::null_mut(), 0).min(100)).map(|i| { let n = q(a, i, b.as_mut_ptr(), 32768) as usize; String::from_utf16_lossy(&b[..n]) }).collect();
                 f(a);
+                reset_cursor();
                 take(&l);
             }
             return 0;
@@ -1099,10 +1160,8 @@ pub fn pump(m: &mut Machine) {
     let r = std::mem::take(&mut t.again);
     if r.r > r.l { m.expose(IRect::new(r.l, r.t, r.r, r.b)); }
     if !t.shown {
-        // an app starts with an empty window: wait for what it draws itself, but not for ever. It may say that it has drawn a moment after the picture has come, and
-        // then no other one need follow for a long time
         let f = *t.first.get_or_insert_with(Instant::now);
-        if t.whole && (t.drawn || f.elapsed() > Duration::from_millis(if t.old == 0 { 300 } else { 4000 })) { reveal(); }
+        if should_reveal(t.whole, t.drawn, t.old != 0, f.elapsed().as_millis()) { reveal(); }
         return;
     }
     if t.big && !t.gone && !t.up && t.moved.is_some_and(|m| m.elapsed() > Duration::from_secs(3)) { t.gone = true; unsafe { SetCursor(0); } }
@@ -1167,15 +1226,30 @@ fn reveal() {
         PostMessageW(o, GONE, 0, 0);
     }
 }
-pub fn asks() -> Vec<Ask> {
-    let t = s();
+fn reap_helper(t: &mut State) {
     if t.helper != 0 && unsafe { WaitForSingleObject(t.helper, 0) } == 0 {
         let mut c = 1;
         unsafe { GetExitCodeProcess(t.helper, &mut c); CloseHandle(t.helper); }
         t.helper = 0;
         if c == 0 { if let Ok(p) = crate::disk::text(picked(&data())) { t.asks.push(match p.strip_prefix("say ") { Some(x) => Ask::Say(x.into()), None => Ask::Install(p) }); } }
     }
+}
+pub fn asks() -> Vec<Ask> {
+    let t = s();
+    reap_helper(t);
+    if let Some(a) = DROP_ASK.lock().unwrap().take() { t.asks.push(a); }
     std::mem::take(&mut t.asks)
+}
+pub fn begin_close() {
+    let t = s();
+    t.closing = true;
+    unsafe {
+        close_vol_flyout();
+        if t.wnd != 0 {
+            SendMessageW(t.wnd, 0x001f, 0, 0);
+            ShowWindow(t.wnd, 0);
+        }
+    }
 }
 /// The app has drawn itself.
 pub fn drawn() { s().drawn = true; }
@@ -1244,7 +1318,7 @@ pub unsafe fn rise(code: u32) -> bool {
     let mut w = Rect::default();
     if t.big { w = t.back; } else if IsIconic(t.wnd) == 0 { GetWindowRect(t.wnd, &mut w); }
     for (i, v) in [code, GetCurrentProcessId(), w.l as u32, w.t as u32, w.r as u32, w.b as u32, super::BROKE.load(std::sync::atomic::Ordering::Relaxed)].iter().enumerate() { for k in 0..8 { r.line[r.at + i * 8 + k] = b"0123456789abcdef"[(v >> (28 - 4 * k) & 15) as usize] as u16; } }
-    let i = Startup { size: 104, text: [0; 3], nums: [0; 8], show: 0, res: 0, more: 0, std: [0; 3] };
+    let i = Startup { size: 104, text: [0; 3], nums: [0, 0, 0, 0, 0, 0, 0, 0x80], show: 0, res: 0, more: 0, std: [0; 3] };
     let mut o = Started { process: 0, thread: 0, pid: 0, tid: 0 };
     if CreateProcessW(std::ptr::null(), r.line.as_mut_ptr(), 0, 0, 0, 0, 0, std::ptr::null(), &i, &mut o) == 0 { return false; }
     one::give(o.process);
@@ -1281,7 +1355,7 @@ unsafe fn back(code: u32) -> H {
     for i in 0..8 { BACK[WHY + i] = b"0123456789abcdef"[(code >> (28 - 4 * i) & 15) as usize] as u16; }
     // once is enough
     WHY = 0;
-    let i = Startup { size: 104, text: [0; 3], nums: [0; 8], show: 0, res: 0, more: 0, std: [0; 3] };
+    let i = Startup { size: 104, text: [0; 3], nums: [0, 0, 0, 0, 0, 0, 0, 0x80], show: 0, res: 0, more: 0, std: [0; 3] };
     let mut o = Started { process: 0, thread: 0, pid: 0, tid: 0 };
     if CreateProcessW(std::ptr::null(), BACK.as_mut_ptr(), 0, 0, 0, 0, 0, std::ptr::null(), &i, &mut o) == 0 { return 0; }
     CloseHandle(o.thread);
@@ -1289,8 +1363,29 @@ unsafe fn back(code: u32) -> H {
     AllowSetForegroundWindow(o.pid);
     o.process
 }
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Handoff { chained: bool, left: u32, wait: u32 }
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum HandoffAction { Continue, Fallback(u32), KillAndFallback(u32), GiveUp }
+impl Handoff {
+    const fn new() -> Self { Self { chained: false, left: 100, wait: 450 } }
+    fn on_exit(&mut self, code: u32) -> HandoffAction {
+        if self.chained { return HandoffAction::Continue; }
+        if code == 0 { self.chained = true; self.left = 100; HandoffAction::Continue } else { self.wait = 450; HandoffAction::Fallback(code) }
+    }
+    fn on_tick(&mut self) -> HandoffAction {
+        if self.chained {
+            self.left = self.left.saturating_sub(1);
+            if self.left == 0 { HandoffAction::GiveUp } else { HandoffAction::Continue }
+        } else {
+            self.wait = self.wait.saturating_sub(1);
+            if self.wait == 0 { self.wait = 450; HandoffAction::KillAndFallback(super::STUCK) } else { HandoffAction::Continue }
+        }
+    }
+}
 pub fn spawn_and_exit(args: &[String]) -> ! {
     let t = s();
+    unsafe { close_vol_flyout(); if t.wnd != 0 { SendMessageW(t.wnd, 0x001f, 0, 0); } }
     super::sound::stop();
     one::let_go();
     let pid = std::process::id().to_string();
@@ -1314,6 +1409,7 @@ pub fn spawn_and_exit(args: &[String]) -> ! {
 }
 pub fn switch_to(args: &[String]) -> ! {
     let t = s();
+    unsafe { close_vol_flyout(); if t.wnd != 0 { SendMessageW(t.wnd, 0x001f, 0, 0); } }
     super::sound::stop();
     let from = if t.shown { t.wnd } else { t.old };
     one::let_go();
@@ -1339,10 +1435,23 @@ pub fn switch_to(args: &[String]) -> ! {
         }
     }
 }
+fn spawn_no_feedback(exe: &std::path::Path, args: &[String], inherit: bool) -> std::io::Result<H> {
+    let mut cmd = Vec::new();
+    quote(&mut cmd, &exe.to_string_lossy());
+    for a in args { quote(&mut cmd, a); }
+    cmd.push(0);
+    let si = Startup { size: 104, text: [0; 3], nums: [0, 0, 0, 0, 0, 0, 0, 0x80], show: 0, res: 0, more: 0, std: [0; 3] };
+    let mut pi = Started { process: 0, thread: 0, pid: 0, tid: 0 };
+    if unsafe { CreateProcessW(std::ptr::null(), cmd.as_mut_ptr(), 0, 0, inherit as i32, 0, 0, std::ptr::null(), &si, &mut pi) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    unsafe { CloseHandle(pi.thread); }
+    Ok(pi.process)
+}
 /// Start the next process and hand the window over.
 pub fn next(args: &[String]) -> ! {
     let t = s();
-    unsafe { close_vol_flyout(); }
+    unsafe { close_vol_flyout(); if t.wnd != 0 { SendMessageW(t.wnd, 0x001f, 0, 0); } }
     super::sound::stop();
     let from = if t.shown { t.wnd } else { t.old };
     let exe = std::env::current_exe();
@@ -1355,10 +1464,11 @@ pub fn next(args: &[String]) -> ! {
         #[allow(static_mut_refs)]
         unsafe { if l.len() < BACK.len() { BACK[..l.len()].copy_from_slice(&l); BACK[l.len()] = 0; WHY = l.len() - 8; } }
     }
-    let c = exe.and_then(|p| std::process::Command::new(p).args(args).args(["--from", &from.to_string()]).spawn());
-    let c = match c { Ok(c) => c, Err(e) => { say(&[&tr!("Tinydroid can't start itself again: {0}", e)]); std::process::exit(1) } };
-    use std::os::windows::io::IntoRawHandle;
-    t.next = c.into_raw_handle() as H;
+    let mut next_args = args.to_vec();
+    next_args.push("--from".into());
+    next_args.push(from.to_string());
+    let h = match exe.and_then(|p| spawn_no_feedback(&p, &next_args, true)) { Ok(h) => h, Err(e) => { say(&[&tr!("Tinydroid can't start itself again: {0}", e)]); std::process::exit(1) } };
+    t.next = h;
     one::give(t.next);
     one::let_go();
     super::handed_over();
@@ -1370,21 +1480,34 @@ pub fn next(args: &[String]) -> ! {
         carry::rest();
         // the next one needs the memory more than we do
         super::mem::give_all();
-        let mut left = 600;
+        let mut h = Handoff::new();
         loop {
             messages();
-            // the next one may have started another one in its place, so wait a little when it ends
-            let r = MsgWaitForMultipleObjectsEx(if left == 600 { 1 } else { 0 }, &t.next, 100, 0x4ff, 4);
-            if r == 0 && left == 600 {
+            let r = MsgWaitForMultipleObjectsEx(if h.chained { 0 } else { 1 }, &t.next, 100, 0x4ff, 4);
+            if r == 0 && !h.chained {
                 let mut c = 0;
                 GetExitCodeProcess(t.next, &mut c);
-                if c == 0 { left = 599; continue; }
-                super::last_line(format_args!("the next app ended with {c:x} before it showed anything\n"));
-                let h = back(c);
-                if h == 0 { say(&[tr!("Tinydroid stopped because of an error."), crate::details()]); TerminateProcess(GetCurrentProcess(), 1); }
-                CloseHandle(std::mem::replace(&mut t.next, h));
+                if let HandoffAction::Fallback(c) = h.on_exit(c) {
+                    super::last_line(format_args!("the next app ended with {c:x} before it showed anything\n"));
+                    let nh = back(c);
+                    if nh == 0 { say(&[tr!("Tinydroid stopped because of an error."), crate::details()]); TerminateProcess(GetCurrentProcess(), 1); }
+                    CloseHandle(std::mem::replace(&mut t.next, nh));
+                }
             }
-            if left < 600 && r == 258 { left -= 1; if left == 0 { TerminateProcess(GetCurrentProcess(), 1); } }
+            if r == 258 {
+                match h.on_tick() {
+                    HandoffAction::Continue => {}
+                    HandoffAction::GiveUp => { TerminateProcess(GetCurrentProcess(), 1); }
+                    HandoffAction::KillAndFallback(code) => {
+                        super::last_line(format_args!("the next app did not show a window in time\n"));
+                        TerminateProcess(t.next, 1);
+                        let nh = back(code);
+                        if nh == 0 { TerminateProcess(GetCurrentProcess(), 1); }
+                        CloseHandle(std::mem::replace(&mut t.next, nh));
+                    }
+                    HandoffAction::Fallback(_) => {}
+                }
+            }
         }
     }
 }
@@ -1402,16 +1525,56 @@ pub fn explore(p: &str) {
     let e = format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()));
     let _ = std::process::Command::new(e).raw_arg(if std::path::Path::new(&p).is_dir() { format!("\"{p}\"") } else { format!("/select,\"{p}\"") }).spawn();
 }
+static DROP_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DROP_ASK: std::sync::Mutex<Option<Ask>> = std::sync::Mutex::new(None);
 /// Bring files in, or ask for one if there are none.
 fn take(f: &[String]) {
     let t = s();
+    reap_helper(t);
     if t.helper != 0 { return; }
+    if !f.is_empty() {
+        if DROP_BUSY.compare_exchange(false, true, std::sync::atomic::Ordering::Acquire, std::sync::atomic::Ordering::Relaxed).is_err() { return; }
+        let d = data();
+        let owner = t.wnd;
+        let files = f.to_vec();
+        std::thread::spawn(move || {
+            let ask = import_files(&d, &files, |msg| unsafe { MessageBoxW(owner, wide(msg).as_ptr(), wide("Tinydroid").as_ptr(), 0x30); });
+            if let Some(a) = ask { *DROP_ASK.lock().unwrap() = Some(a); }
+            DROP_BUSY.store(false, std::sync::atomic::Ordering::Release);
+            wake();
+        });
+        return;
+    }
     let _ = std::fs::remove_file(picked(&data()));
-    use std::os::windows::io::IntoRawHandle;
-    match std::env::current_exe().and_then(|p| std::process::Command::new(p).args(["--pick", &data(), "--from", &t.wnd.to_string()]).args(f.iter().flat_map(|x| ["--app", x.as_str()])).spawn()) {
-        Ok(c) => { let h = c.into_raw_handle() as H; unsafe { AllowSetForegroundWindow(GetProcessId(h)); } t.helper = h; }
-        // a command line has room for 32767 characters
-        Err(_) => t.asks.push(Ask::Say(if f.len() > 1 { tr!("Too many files at once. Drag in a few at a time, or the folder they are in.") } else { tr!("The file can't be opened.") }.into())),
+    let args = vec!["--pick".into(), data(), "--from".into(), t.wnd.to_string()];
+    match std::env::current_exe().and_then(|p| spawn_no_feedback(&p, &args, false)) {
+        Ok(h) => { unsafe { AllowSetForegroundWindow(GetProcessId(h)); } t.helper = h; }
+        Err(_) => t.asks.push(Ask::Say(tr!("The file can't be opened.").into())),
+    }
+}
+fn import_files(d: &str, files: &[String], mut tell: impl FnMut(&str)) -> Option<Ask> {
+    let (mut app, mut kept) = (None, vec![]);
+    let _ = std::fs::create_dir_all(format!("{d}\\data\\app"));
+    for f in files {
+        let p = std::path::Path::new(f);
+        let ext = p.extension().map_or(String::new(), |x| x.to_string_lossy().to_lowercase());
+        let pack = crate::parts::archive(p);
+        let ext = if pack { ext } else if ext == "apk" { ext } else { String::new() };
+        if ext.is_empty() || p.is_dir() { match keep(d, p) { Ok(n) => kept.push(n), Err(e) => tell(&tr!("{0} can't be copied: {1}", f, e)) } continue; }
+        let n: String = p.file_stem().map_or("app".into(), |x| x.to_string_lossy().chars().map(|c| if c.is_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).collect::<String>());
+        let (mut n, mut k) = (n.trim().to_string(), 2);
+        let place = |n: &str| format!("{d}\\data\\app\\{n}.{ext}");
+        let same = std::fs::canonicalize(f).ok().is_some_and(|a| std::fs::canonicalize(place(&n)).ok() == Some(a));
+        if !same { let b = n.clone(); while std::path::Path::new(&place(&n)).exists() { n = format!("{b}-{k}"); k += 1; } }
+        let to = place(&n);
+        if !same && !(pack && std::fs::hard_link(f, &to).is_ok()) && !super::fs::copy(f, &to) { tell(&tr!("The file can't be copied to {0}", format!("{d}\\data\\app"))); continue; }
+        app = Some(format!("/data/app/{n}.{ext}"));
+    }
+    match (app, kept.len()) {
+        (Some(a), _) => Some(Ask::Install(a)),
+        (None, 0) => None,
+        (None, 1) => Some(Ask::Say(tr!("Copied to Downloads: {0}", kept[0]))),
+        (None, n) => Some(Ask::Say(tr!("{0} {0|file|files} copied to Downloads", n))),
     }
 }
 #[repr(C)] struct Dialog { size: u32, owner: H, inst: H, filter: *const u16, custom: usize, ncustom: u32, index: u32, file: *mut u16, nfile: u32, title: usize, ntitle: u32, dir: usize, head: *const u16, flags: u32, off: u16, ext: u16, def: usize, data: usize, hook: usize, tmpl: usize, r1: usize, r2: u32, ex: u32 }
@@ -1457,26 +1620,8 @@ pub fn helper(d: &str, owner: H, files: &[String]) -> i32 {
         if unsafe { p(&mut o) } == 0 { return 3; }
         files.push(String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]));
     }
-    let tell = |x: &str| unsafe { MessageBoxW(owner, wide(x).as_ptr(), wide("Tinydroid").as_ptr(), 0x30); };
-    let (mut app, mut kept) = (None, vec![]);
-    for f in &files {
-        let p = std::path::Path::new(f);
-        let ext = p.extension().map_or(String::new(), |x| x.to_string_lossy().to_lowercase());
-        let pack = crate::parts::archive(p);
-        let ext = if pack { ext } else if ext == "apk" { ext } else { String::new() };
-        if ext.is_empty() || p.is_dir() { match keep(d, p) { Ok(n) => kept.push(n), Err(e) => tell(&tr!("{0} can't be copied: {1}", f, e)) } continue; }
-        let n: String = p.file_stem().map_or("app".into(), |x| x.to_string_lossy().chars().map(|c| if c.is_alphanumeric() || " ._-()".contains(c) { c } else { '_' }).collect::<String>());
-        // an app that is there already is replaced once the new file has shown who signed it (Apps.arrive)
-        let (mut n, mut k) = (n.trim().to_string(), 2);
-        let place = |n: &str| format!("{d}\\data\\app\\{n}.{ext}");
-        let same = std::fs::canonicalize(f).ok().is_some_and(|a| std::fs::canonicalize(place(&n)).ok() == Some(a));
-        if !same { let b = n.clone(); while std::path::Path::new(&place(&n)).exists() { n = format!("{b}-{k}"); k += 1; } }
-        let to = place(&n);
-        // archives are only read once: another name for the same file does, where the disk has that
-        if !same && !(pack && std::fs::hard_link(f, &to).is_ok()) && !super::fs::copy(f, &to) { tell(&tr!("The file can't be copied to {0}", format!("{d}\\data\\app"))); continue; }
-        app = Some(format!("/data/app/{n}.{ext}"));
-    }
-    let r = match (app, kept.len()) { (Some(a), _) => a, (None, 0) => return 4, (None, 1) => format!("say {}", tr!("Copied to Downloads: {0}", kept[0])), (None, n) => format!("say {}", tr!("{0} {0|file|files} copied to Downloads", n)) };
+    let ask = import_files(d, &files, |x| unsafe { MessageBoxW(owner, wide(x).as_ptr(), wide("Tinydroid").as_ptr(), 0x30); });
+    let r = match ask { Some(Ask::Install(a)) => a, Some(Ask::Say(s)) => format!("say {s}"), _ => return 4 };
     let _ = std::fs::write(picked(d), r);
     0
 }
@@ -1594,5 +1739,125 @@ mod tests {
         assert_ne!(hashes[0], hashes[1]);
         assert_ne!(hashes[1], hashes[2]);
         assert_eq!(hashes[0], hashes[3]);
+    }
+
+    #[test]
+    fn button_spam_coalescing_and_cooldown_properties() {
+        let mut asks = Vec::new();
+        for i in 0..100u32 {
+            push_ask(&mut asks, Ask::Home);
+            push_ask(&mut asks, Ask::Turn);
+            push_ask(&mut asks, Ask::Keymap);
+            push_ask(&mut asks, Ask::Shot);
+            push_ask(&mut asks, Ask::Update);
+            push_ask(&mut asks, Ask::Net);
+            push_ask(&mut asks, Ask::Meter);
+            push_ask(&mut asks, Ask::Full(i % 2 == 0));
+            push_ask(&mut asks, Ask::Fps(RATES[(i as usize) % RATES.len()]));
+            push_ask(&mut asks, Ask::Game(["auto", "on", "off"][(i as usize) % 3]));
+            push_ask(&mut asks, Ask::Volume((i % 101) as u8, i % 3 == 0));
+            push_ask(&mut asks, Ask::SwitchSession(format!("s{}", i % 4), i % 2 == 1));
+            push_ask(&mut asks, Ask::Close);
+        }
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Home)).count(), 1);
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Turn)).count(), 1);
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Keymap)).count(), 1);
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Shot)).count(), 1);
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Update)).count(), 1);
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Net)).count(), 1);
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Meter)).count(), 1);
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Full(_))).count(), 1);
+        assert!(asks.contains(&Ask::Full(false)));
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Fps(_))).count(), 1);
+        assert!(asks.contains(&Ask::Fps(RATES[99 % RATES.len()])));
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Game(_))).count(), 1);
+        assert!(asks.contains(&Ask::Game("auto")));
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Volume(_, _))).count(), 1);
+        assert!(asks.contains(&Ask::Volume(99, true)));
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::SwitchSession(_, _))).count(), 1);
+        assert!(asks.contains(&Ask::SwitchSession("s3".into(), true)));
+        assert_eq!(asks.iter().filter(|a| matches!(a, Ask::Close)).count(), 2);
+
+        let mut ordered = Vec::new();
+        push_ask(&mut ordered, Ask::Install("a.apk".into()));
+        push_ask(&mut ordered, Ask::Install("b.apk".into()));
+        push_ask(&mut ordered, Ask::Say("hi".into()));
+        push_ask(&mut ordered, Ask::Say("bye".into()));
+        assert_eq!(ordered.len(), 4);
+
+        let t0 = Instant::now();
+        for (idx, &cd) in BTN_COOLDOWN_MS.iter().enumerate() {
+            assert!(cooldown_ok(None, t0, cd), "btn {idx} first press must pass");
+            if cd > 0 {
+                assert!(!cooldown_ok(Some(t0), t0 + Duration::from_millis(cd - 1), cd), "btn {idx} spam must be blocked");
+                assert!(cooldown_ok(Some(t0), t0 + Duration::from_millis(cd), cd), "btn {idx} after cooldown must pass");
+            } else {
+                assert!(cooldown_ok(Some(t0), t0, cd), "btn {idx} zero-cooldown must pass");
+            }
+        }
+    }
+
+    #[test]
+    fn handoff_and_reveal_no_freeze_properties() {
+        for whole in [false, true] {
+            for drawn in [false, true] {
+                for has_old in [false, true] {
+                    assert!(should_reveal(whole, drawn, has_old, 2501), "stuck hidden for whole={whole} drawn={drawn} has_old={has_old}");
+                    let mut seen = false;
+                    for ms in (0..=2600u128).step_by(50) {
+                        let r = should_reveal(whole, drawn, has_old, ms);
+                        if seen { assert!(r, "reveal must be monotonic"); }
+                        if r { seen = true; }
+                    }
+                    assert!(seen);
+                }
+            }
+        }
+        assert!(should_reveal(true, true, true, 0));
+        assert!(!should_reveal(true, false, true, 1000));
+        assert!(should_reveal(true, false, true, 1501));
+        assert!(should_reveal(true, false, false, 301));
+        assert!(!should_reveal(false, true, true, 500));
+        assert!(should_reveal(false, true, true, 601));
+
+        let mut h = Handoff::new();
+        for _ in 0..449 { assert_eq!(h.on_tick(), HandoffAction::Continue); }
+        assert_eq!(h.on_tick(), HandoffAction::KillAndFallback(super::super::STUCK));
+
+        let mut h2 = Handoff::new();
+        assert_eq!(h2.on_exit(0xc000_0005), HandoffAction::Fallback(0xc000_0005));
+        assert!(!h2.chained);
+
+        let mut h3 = Handoff::new();
+        assert_eq!(h3.on_exit(0), HandoffAction::Continue);
+        assert!(h3.chained);
+        for _ in 0..99 { assert_eq!(h3.on_tick(), HandoffAction::Continue); }
+        assert_eq!(h3.on_tick(), HandoffAction::GiveUp);
+    }
+
+    #[test]
+    fn drag_drop_import_in_process_property() {
+        let base = std::env::temp_dir().join(format!("td_drop_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let data = base.join("data");
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let apk1 = src.join("demo.apk");
+        let apk2 = src.join("demo.apk");
+        let txt = src.join("note.txt");
+        std::fs::write(&apk1, b"PK\x03\x04fakeapk").unwrap();
+        std::fs::write(&txt, b"hello").unwrap();
+        let d = data.to_string_lossy().into_owned();
+        let mut errs = Vec::new();
+
+        assert_eq!(import_files(&d, &[], |e| errs.push(e.to_string())), None);
+        assert_eq!(import_files(&d, &[apk1.to_string_lossy().into_owned()], |e| errs.push(e.to_string())), Some(Ask::Install("/data/app/demo.apk".into())));
+        assert_eq!(import_files(&d, &[apk2.to_string_lossy().into_owned()], |e| errs.push(e.to_string())), Some(Ask::Install("/data/app/demo-2.apk".into())));
+        assert!(data.join("data\\app\\demo.apk").is_file());
+        assert!(data.join("data\\app\\demo-2.apk").is_file());
+        assert_eq!(import_files(&d, &[txt.to_string_lossy().into_owned()], |e| errs.push(e.to_string())), Some(Ask::Say("Copied to Downloads: note.txt".into())));
+        assert_eq!(import_files(&d, &[txt.to_string_lossy().into_owned()], |e| errs.push(e.to_string())), Some(Ask::Say("Copied to Downloads: note (1).txt".into())));
+        assert!(errs.is_empty(), "unexpected errors: {errs:?}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

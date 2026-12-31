@@ -950,9 +950,6 @@ Android 应用
 All files
 所有文件
 
-Too many files at once. Drag in a few at a time, or the folder they are in.
-一次拖入的文件过多。请分批拖入，每次几个，或直接拖入所在文件夹。
-
 The file can't be opened.
 无法打开文件。
 

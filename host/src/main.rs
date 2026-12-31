@@ -1049,6 +1049,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     // it has more pixels than usual, and for so many seconds, less those when it did, the card has not kept up
     let (mut behind, mut heavy) = (0u32, false);
     let mut close: Option<std::time::Instant> = None;
+    let mut home_req: Option<std::time::Instant> = None;
     let vol_file = format!("{}\\volume", o.data);
     let (init_vol, init_muted) = disk::text(&vol_file).ok().and_then(|s| {
         let mut p = s.split_whitespace();
@@ -1059,7 +1060,10 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     w::set_volume(init_vol, init_muted);
     let upd_found: std::sync::Arc<std::sync::Mutex<Option<(String, String)>>> = Default::default();
     let upd_msg: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+    let upd_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let upd_exit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shot_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let shot_msg: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
     let mut upd_pending: Option<(String, String)> = None;
     if o.cfg.net && o.age == 0. {
         let f = upd_found.clone();
@@ -1131,6 +1135,16 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
             match a {
                 Ask::Install(p) => go(&p, &mut m, &mut adb),
                 Ask::Link(u) => link::arrived(&mut m, &o.data, &u),
+                Ask::Home => {
+                    if guest.is_empty() {
+                        m.key(0, 3, 0); m.key(1, 3, 0);
+                    } else if home_req.is_some_and(|t| t.elapsed().as_millis() >= 250) {
+                        go("", &mut m, &mut adb);
+                    } else if home_req.is_none() {
+                        home_req = Some(std::time::Instant::now());
+                        m.key(0, 3, 0); m.key(1, 3, 0);
+                    }
+                }
                 Ask::Say(t) => { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 5000); }
                 Ask::Fps(n) => m.fps(n),
                 Ask::Turn => m.turn(""),
@@ -1147,44 +1161,59 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                     let _ = std::fs::write(&vol_file, format!("{} {}", v.min(100), if m { 1 } else { 0 }));
                 }
                 Ask::Shot => {
-                    let mut px = m.grab();
-                    if px.is_none() {
-                        m.expose(IRect::new(0, 0, i32::MAX >> 1, i32::MAX >> 1));
-                        let end = std::time::Instant::now() + std::time::Duration::from_millis(250);
-                        while px.is_none() && std::time::Instant::now() < end {
-                            m.step(4_000_000);
-                            px = m.grab();
+                    if shot_busy.compare_exchange(false, true, std::sync::atomic::Ordering::Acquire, std::sync::atomic::Ordering::Relaxed).is_ok() {
+                        let mut px = m.grab();
+                        if px.is_none() {
+                            m.expose(IRect::new(0, 0, i32::MAX >> 1, i32::MAX >> 1));
+                            let end = std::time::Instant::now() + std::time::Duration::from_millis(80);
+                            while px.is_none() && std::time::Instant::now() < end {
+                                m.step(4_000_000);
+                                px = m.grab();
+                            }
                         }
-                    }
-                    if let Some(px) = px {
-                        let (sw, sh) = (m.size().0 as usize, m.size().1 as usize);
-                        let dir = format!("{}\\storage\\emulated\\0\\Pictures", o.data);
-                        let _ = std::fs::create_dir_all(&dir);
-                        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
-                        let path = format!("{dir}\\Tinydroid-{ts}.png");
-                        let png = tinydroid_core::gfx::image::encode_png(sw, sh, false, &|x, y| px[y * sw + x]);
-                        let msg = if std::fs::write(&path, png).is_ok() { format!("Saved screenshot: Tinydroid-{ts}.png") } else { "Screenshot failed".into() };
-                        tinydroid_core::fw::sysui::toast(&mut m.vm, &msg, 3500);
+                        if let Some(px) = px {
+                            let (sw, sh) = (m.size().0 as usize, m.size().1 as usize);
+                            let dir = format!("{}\\storage\\emulated\\0\\Pictures", o.data);
+                            let (busy, msg_out) = (shot_busy.clone(), shot_msg.clone());
+                            std::thread::spawn(move || {
+                                let _ = std::fs::create_dir_all(&dir);
+                                let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis());
+                                let path = format!("{dir}\\Tinydroid-{ts}.png");
+                                let png = tinydroid_core::gfx::image::encode_png(sw, sh, false, &|x, y| px[y * sw + x]);
+                                let msg = if std::fs::write(&path, png).is_ok() { format!("Saved screenshot: Tinydroid-{ts}.png") } else { "Screenshot failed".into() };
+                                *msg_out.lock().unwrap() = Some(msg);
+                                busy.store(false, std::sync::atomic::Ordering::Release);
+                                w::wake();
+                            });
+                        } else {
+                            shot_busy.store(false, std::sync::atomic::Ordering::Release);
+                        }
                     }
                 }
                 Ask::Update => {
-                    if let Some((sha, url)) = upd_pending.clone() {
+                    if upd_busy.compare_exchange(false, true, std::sync::atomic::Ordering::Acquire, std::sync::atomic::Ordering::Relaxed).is_err() {
+                        tinydroid_core::fw::sysui::toast(&mut m.vm, "Update already in progress...", 2000);
+                    } else if let Some((sha, url)) = upd_pending.clone() {
                         tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Downloading update ({sha})..."), 5000);
-                        let (msg, quit_flag) = (upd_msg.clone(), upd_exit.clone());
+                        let (msg, quit_flag, busy) = (upd_msg.clone(), upd_exit.clone(), upd_busy.clone());
                         std::thread::spawn(move || {
                             match update::apply(&url) {
                                 Ok(Some(exe)) => { let _ = std::process::Command::new(exe).spawn(); quit_flag.store(true, std::sync::atomic::Ordering::Relaxed); w::wake(); }
                                 Ok(None) => { quit_flag.store(true, std::sync::atomic::Ordering::Relaxed); w::wake(); }
-                                Err(e) => { *msg.lock().unwrap() = Some(format!("Update failed: {e}")); }
+                                Err(e) => { *msg.lock().unwrap() = Some(format!("Update failed: {e}")); busy.store(false, std::sync::atomic::Ordering::Release); w::wake(); }
                             }
                         });
                     } else {
                         tinydroid_core::fw::sysui::toast(&mut m.vm, "Checking for updates...", 2500);
-                        let (f, msg) = (upd_found.clone(), upd_msg.clone());
-                        std::thread::spawn(move || match update::check_now() {
-                            Ok(Some((sha, url))) => { *f.lock().unwrap() = Some((sha, url)); }
-                            Ok(None) => { *msg.lock().unwrap() = Some(format!("Up to date ({})", update::BUILD_SHA)); }
-                            Err(e) => { *msg.lock().unwrap() = Some(format!("Update check failed: {e}")); }
+                        let (f, msg, busy) = (upd_found.clone(), upd_msg.clone(), upd_busy.clone());
+                        std::thread::spawn(move || {
+                            match update::check_now() {
+                                Ok(Some((sha, url))) => { *f.lock().unwrap() = Some((sha, url)); }
+                                Ok(None) => { *msg.lock().unwrap() = Some(format!("Up to date ({})", update::BUILD_SHA)); }
+                                Err(e) => { *msg.lock().unwrap() = Some(format!("Update check failed: {e}")); }
+                            }
+                            busy.store(false, std::sync::atomic::Ordering::Release);
+                            w::wake();
                         });
                     }
                 }
@@ -1313,13 +1342,20 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 }
                 Ask::Net => { let on = !o.cfg.net; let _ = std::fs::write(format!("{}\\network", std::env::var("TINYDROID_DATA").unwrap_or_default()), if on { "1" } else { "0" }); go(&guest, &mut m, &mut adb) }
                 // an app in front gets the time to save, as if somebody had pressed Home
-                Ask::Close => { if guest.is_empty() || close.is_some() { end(&mut m); } close = Some(std::time::Instant::now()); m.key(0, 3, 0); m.key(1, 3, 0); }
+                Ask::Close => {
+                    if guest.is_empty() || close.is_some() { end(&mut m); }
+                    close = Some(std::time::Instant::now());
+                    w::begin_close();
+                    m.key(0, 3, 0); m.key(1, 3, 0);
+                }
             }
         }
         if upd_exit.load(std::sync::atomic::Ordering::Relaxed) { end(&mut m); }
+        if let Some(t) = shot_msg.lock().unwrap().take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 3500); }
+        if let Some(t) = upd_msg.lock().unwrap().take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 4500); }
         if os::MUTE.load(std::sync::atomic::Ordering::Relaxed) == 2 { fell(&mut m, Some((&guest, ""))); go(&guest, &mut m, &mut adb); }
-        // the home screen and its settings stay in this process, so nobody says that they have saved; but then nothing is left to do for a while
-        if close.is_some_and(|c| { let t = c.elapsed().as_millis(); t > 2500 || t > 250 && d > 80_000_000 }) { end(&mut m); }
+        if close.is_some_and(|c| { let t = c.elapsed().as_millis(); t > 1500 || t > 200 && d > 80_000_000 }) { end(&mut m); }
+        if home_req.is_some_and(|c| c.elapsed().as_millis() > 1500) { go("", &mut m, &mut adb); }
         if m.vm.exit_code.is_some() { if close.is_some() { end(&mut m); } go("", &mut m, &mut adb); }
         w::pump(&mut m);
         { let mut s = sound.borrow_mut(); if !s.pcm.is_empty() { os::sound::play(&s.pcm); s.pcm.clear(); } }
@@ -1341,13 +1377,12 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 w::update_ready(Some(sha.clone()));
                 upd_pending = Some((sha, url));
             }
-            if let Some(t) = upd_msg.lock().unwrap().take() { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 4500); }
             let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); let sn = o.session.as_deref().map_or(String::new(), |n| format!(" [{n}]")); w::title(&format!("Tinydroid{sn}{}, {} MB RAM{}", if w::playing() { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) }));
         }
         // messages wake this loop up, sockets do not: look often while somebody is connected
         let d = adb.as_mut().map_or(d, |a| { let t = a.pump(&mut m); if a.busy() { d.min(t).min(15_000_000) } else { d } });
         let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
-        m.rest(d).min(if close.is_some() { 20_000_000 } else { 1_000_000_000 })
+        m.rest(d).min(if close.is_some() || home_req.is_some() { 20_000_000 } else { 1_000_000_000 })
     })
 }
 

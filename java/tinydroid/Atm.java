@@ -35,6 +35,12 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     /** It changes behind the lock of this object, but whoever starts or asks something may walk through it at any time: he sees it as it was when he began. */
     final java.util.concurrent.CopyOnWriteArrayList<Act> stack = new java.util.concurrent.CopyOnWriteArrayList<>();
     Act resumed, pausing;
+    private int pauseGen;
+    synchronized boolean atHomeRoot() {
+        int n = 0; Act top = null;
+        for (Act a : stack) if (!a.finishing) { n++; top = a; }
+        return n == 1 && top == resumed && top != null && top.info != null && "id.tinydroid.home.Home".equals(top.info.name);
+    }
 
     /** A window of an activity has drawn itself. Nothing moves here when activities change: with its first picture it has arrived. */
     synchronized void drawn(IBinder t) {
@@ -430,6 +436,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         return push(i, r.activityInfo, to, req, who, scene(wish));
     }
     private synchronized int push(Intent i, ActivityInfo info, IBinder to, int req, String who, Bundle options) {
+        if (leaving != null) return 0;
         away = false;
         Act t = top(), from = of(to);
         int f = i.getFlags();
@@ -452,7 +459,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
             for (int k = stack.size() - 1; stack.get(k) != old; k--) { Act a = stack.get(k); if (!a.finishing) { a.finishing = true; cleared.add(a); } }
             boolean replace = !single && info.launchMode == ActivityInfo.LAUNCH_MULTIPLE && (f & Intent.FLAG_ACTIVITY_SINGLE_TOP) == 0;
             if (replace) { old.finishing = true; cleared.add(old); }
-            for (Act a : cleared) { settle(a); if (a != resumed) destroy(a); }
+            for (Act a : cleared) { settle(a); if (a != resumed && a != pausing) destroy(a); }
             if (!replace) {
                 ClientTransaction x = tx(old);
                 x.addCallback(NewIntentItem.obtain(Collections.singletonList(new ReferrerIntent(i, info.packageName)), old == resumed));
@@ -462,7 +469,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
                 return 3; /* START_DELIVERED_TO_TOP */
             }
         }
-        if (anew) for (Act a : new ArrayList<>(stack)) if (!a.finishing) { a.finishing = true; if (a != resumed) destroy(a); }
+        if (anew) for (Act a : new ArrayList<>(stack)) if (!a.finishing) { a.finishing = true; if (a != resumed && a != pausing) destroy(a); }
         Act a = new Act();
         a.info = info; a.intent = i; a.orient = info.screenOrientation; a.options = options;
         if (req >= 0) { a.to = of(to); a.req = req; a.who = who; }
@@ -527,6 +534,9 @@ public abstract class Atm extends IActivityTaskManager.Stub {
             pausing = resumed;
             resumed = null;
             pausing.state = PAUSING;
+            int g = ++pauseGen;
+            Act w = pausing;
+            if (Boot.looper != null) new Handler(Boot.looper).postDelayed(() -> pauseTimeout(w, g), 1200);
             ClientTransaction x = tx(pausing);
             x.setLifecycleStateRequest(PauseActivityItem.obtain(pausing.finishing, true, 0, false));
             send(x);
@@ -638,7 +648,20 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         } catch (Throwable e) { return false; } finally { if (ta != null) ta.recycle(); }
     }
     public synchronized void activityStopped(IBinder t, Bundle b, PersistableBundle p, CharSequence d) { Act a = of(t); if (a != null) a.icicle = b; if (leaving != null && pausing == a) { pausing = null; next(); } }
-    public synchronized void activityDestroyed(IBinder t) { Act a = of(t); if (a != null) stack.remove(a); }
+    private synchronized void pauseTimeout(Act w, int g) {
+        if (pausing != w || pauseGen != g) return;
+        w.state = PAUSED;
+        pausing = null;
+        next();
+        if (w.finishing) destroy(w);
+    }
+    public synchronized void activityDestroyed(IBinder t) {
+        Act a = of(t);
+        if (a == null) return;
+        stack.remove(a);
+        if (resumed == a) resumed = null;
+        if (pausing == a) { pausing = null; next(); }
+    }
     public synchronized boolean finishActivity(IBinder t, int code, Intent data, int task) {
         Act a = of(t);
         if (a == null || a.finishing) return a != null;

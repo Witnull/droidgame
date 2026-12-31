@@ -152,7 +152,13 @@ public class Home extends Activity {
         asked = Apps.tongues();
         new Thread(() -> { for (String f : l) Apps.add(f); h.post(this::reload); }, "names").start();
     }
-    void open(Apps.App a) { startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.pkg, a.main).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)); }
+    private long lastOpen;
+    void open(Apps.App a) {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastOpen < 400) return;
+        lastOpen = now;
+        startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.pkg, a.main).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+    }
     static boolean own(Apps.App a) { return a.file.equals("/files") || a.file.equals("/settings"); }
     void menu(Apps.App a) {
         if (own(a)) { open(a); return; }
@@ -193,7 +199,16 @@ public class Home extends Activity {
             for (int i = 0; i < apps.size(); i++) if (id(apps.get(i)).equals(chosen)) at = i;
         }
         void show() { requestRectangleOnScreen(new Rect(0, at / 4 * H, getWidth(), at / 4 * H + H)); }
-        void go(int i) { choose(i); if (i < apps.size()) open(apps.get(i)); else if (i == count() - 1) Sys.host("pick"); }
+        void go(int i) {
+            choose(i);
+            if (i < apps.size()) open(apps.get(i));
+            else if (i == count() - 1) {
+                long now = SystemClock.uptimeMillis();
+                if (now - lastOpen < 400) return;
+                lastOpen = now;
+                Sys.host("pick");
+            }
+        }
         @Override protected void onMeasure(int w, int hh) { setMeasuredDimension(MeasureSpec.getSize(w), (count() + 3) / 4 * H + dp(8)); }
         @Override protected void onDraw(Canvas c) {
             int w = getWidth() / 4, i56 = dp(56);

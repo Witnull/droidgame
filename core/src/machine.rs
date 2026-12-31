@@ -445,6 +445,8 @@ impl Machine {
     }
     /// 0 down, 1 up. A key of whoever sits at the window: in a game it may be a finger (keymap.rs).
     pub fn key(&mut self, action: i32, code: i32, meta: i32) { if !crate::keymap::key(&mut self.vm, action, code, meta) { self.stroke(action, code, meta); } }
+    pub fn wants_mouse(&self, code: i32) -> bool { crate::keymap::wants_mouse(&self.vm, code) }
+    pub fn keymap_editing(&self) -> bool { crate::keymap::editing(&self.vm) }
     /// A key as it is
     pub(crate) fn stroke(&mut self, action: i32, code: i32, meta: i32) {
         let now = self.vm.host.now() as i64;

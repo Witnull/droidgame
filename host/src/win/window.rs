@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask { Install(String), Say(String), Link(String), Home, Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Volume(u8, bool), Shot, Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), OpenManager, ChangeHome, Close }
-enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
+enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), /* down or up, keymap mouse code (831..835) */ MouseBtn(bool, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, side: i32, client: (i32, i32), at: Rect,
     input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
@@ -1004,14 +1004,27 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         // a mouse that rests is in the way of a film or a game
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
         0x08 => { release(); return 0; }
-        0x205 | 0x20c => {
-            if m == 0x205 && button(at.0, at.1) == 5 {
+        0x204 => {
+            if button(at.0, at.1) != 5 { t.input.push(In::MouseBtn(true, 831)); }
+            return 0;
+        }
+        0x205 => {
+            if button(at.0, at.1) == 5 {
                 let (v, mu, l) = vol_toggle_mute(t.vol, t.muted, t.last_vol);
                 apply_volume(v, mu, l);
                 return 0;
             }
-            if btn_ready(0) { key(4); }
-            return if m == 0x20c { 1 } else { 0 };
+            t.input.push(In::MouseBtn(false, 831));
+            return 0;
+        }
+        0x207 | 0x208 => {
+            t.input.push(In::MouseBtn(m == 0x207, 832));
+            return 0;
+        }
+        0x20b | 0x20c => {
+            let code = if ((a >> 16) & 0xffff) == 2 { 834 } else { 833 };
+            t.input.push(In::MouseBtn(m == 0x20b, code));
+            return 1;
         }
         // the wheel is a finger that drags (Wm.wheel); a touchpad sends the same in small steps, and to the side as well
         0x20a | 0x20e => {
@@ -1147,7 +1160,29 @@ pub fn pump(m: &mut Machine) {
         t.askew = false;
         unsafe { if !t.big && IsZoomed(t.wnd) == 0 && IsIconic(t.wnd) == 0 && (t.client.0 > t.client.1 - t.bar) != (t.dev.0 > t.dev.1) { let mut r = Rect::default(); GetWindowRect(t.wnd, &mut r); shape(r); } }
     }
-    for i in std::mem::take(&mut t.input) { match i { In::Touch(a, x, y) => m.touch(a, x, y), In::Wheel(x, y, dx, dy, n) => m.wheel(x, y, dx, dy, n), In::Key(d, c, k) => m.key(!d as i32, c, k), In::Text(x) => m.text(&x), In::Half(x) => m.compose(&x) } }
+    for i in std::mem::take(&mut t.input) {
+        match i {
+            In::Touch(a, x, y) => {
+                if !m.keymap_editing() && m.wants_mouse(830) {
+                    if a == 0 || a == 1 { m.key(a, 830, 0); }
+                } else {
+                    m.touch(a, x, y);
+                }
+            }
+            In::Wheel(x, y, dx, dy, n) => m.wheel(x, y, dx, dy, n),
+            In::Key(d, c, k) => m.key(!d as i32, c, k),
+            In::MouseBtn(d, code) => {
+                if m.wants_mouse(code) {
+                    m.key(!d as i32, code, 0);
+                } else if !d && (code == 831 || code == 833) && btn_ready(0) {
+                    m.key(0, 4, 0);
+                    m.key(1, 4, 0);
+                }
+            }
+            In::Text(x) => m.text(&x),
+            In::Half(x) => m.compose(&x),
+        }
+    }
     let r = std::mem::take(&mut t.again);
     if r.r > r.l { m.expose(IRect::new(r.l, r.t, r.r, r.b)); }
     if !t.shown {

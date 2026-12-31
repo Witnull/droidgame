@@ -19,6 +19,9 @@ const STICK_TURN: u64 = 24_000_000;
 const PACE: u64 = 8_000_000;
 /// Host-only sources: standard gamepad buttons, then left stick up, down, left and right. 820 cancels the pad.
 pub const PAD: std::ops::Range<i32> = 800..820;
+/// Host-only mouse button sources: 830=LMB, 831=RMB, 832=MMB, 833=M4 (X1), 834=M5 (X2).
+pub const MOUSE: std::ops::Range<i32> = 830..835;
+fn host_only(code: i32) -> bool { PAD.contains(&code) || MOUSE.contains(&code) }
 /// Home and Back are never anything else: there is always a way out.
 const OUT: [i32; 2] = [3, 4];
 /// Ctrl+Shift+F9 opens the layer in which the map is made, and closes it (tinydroid/KeyEditor.java).
@@ -39,7 +42,7 @@ fn entry(l: &str) -> Option<Entry> {
     let w: Vec<&str> = l.split_ascii_whitespace().collect();
     let key = |i: usize| w.get(i).and_then(|k| k.parse().ok()).filter(|k| (1..1000).contains(k));
     let part = |i: usize| w.get(i).and_then(|p| p.parse().ok()).filter(|p| (0. ..=1.).contains(p));
-    let (does, n, m) = match *w.first()? { "tap" => (Does::Tap, 1, 2), "swipe" => (Does::Swipe, 1, 4), "stick" => (Does::Stick, 4, 3), "key" => (Does::Key(key(2).filter(|k| !(PAD.start..=PAD.end).contains(k))?), 1, 0), _ => return None };
+    let (does, n, m) = match *w.first()? { "tap" => (Does::Tap, 1, 2), "swipe" => (Does::Swipe, 1, 4), "stick" => (Does::Stick, 4, 3), "key" => (Does::Key(key(2).filter(|k| !(PAD.start..=PAD.end).contains(k) && !MOUSE.contains(k))?), 1, 0), _ => return None };
     let (mut keys, mut at) = ([0; 4], [0.; 4]);
     for i in 0..n { keys[i] = key(1 + i).filter(|k| !OUT.contains(k) && *k != PAD.end)?; }
     for i in 0..m { at[i] = part(1 + n + i)?; }
@@ -96,12 +99,12 @@ impl Map {
                 if self.alone.is_none() { self.out.push(if done { Act::Edit } else { Act::Pressed(code) }); }
                 return true;
             }
-            if self.typing { return PAD.contains(&code); }
+            if self.typing { return host_only(code); }
         } else if let Some(i) = held {
             self.held.swap_remove(i);
             if self.alone == Some(code) { self.alone = None; self.out.push(Act::Pressed(code)); }
-        } else { return PAD.contains(&code); }
-        let Some((i, k)) = self.all.iter().enumerate().find_map(|(i, e)| e.keys.iter().position(|x| *x == code && code > 0).map(|k| (i, k))) else { return action != 0 || PAD.contains(&code) };
+        } else { return host_only(code); }
+        let Some((i, k)) = self.all.iter().enumerate().find_map(|(i, e)| e.keys.iter().position(|x| *x == code && code > 0).map(|k| (i, k))) else { return action != 0 || host_only(code) };
         // each entry has one finger at most, and 0 is that of the mouse
         let (e, who, out) = (&mut self.all[i], i as i32 + 1, &mut self.out);
         let was = e.down;
@@ -228,8 +231,13 @@ pub fn begin(vm: &mut Vm, edit: bool) {
 }
 /// Somebody begins to write text, or has done so: until then every key is what it is.
 pub fn typing(vm: &mut Vm, on: bool) { if on { lift(vm); } vm.ext.fw.keymap.typing = on; }
+pub fn wants_mouse(vm: &Vm, code: i32) -> bool { vm.ext.fw.keymap.wants_mouse(code) }
+pub fn editing(vm: &Vm) -> bool { vm.ext.fw.keymap.is_editing() }
 impl Map {
     pub fn load_text(&mut self, s: &str) { self.all = read(s); self.held.clear(); self.out.clear(); }
+    pub fn set_edit(&mut self, on: bool) { self.edit = on; }
+    pub fn is_editing(&self) -> bool { self.edit }
+    pub fn wants_mouse(&self, code: i32) -> bool { MOUSE.contains(&code) && (self.edit || !self.typing && self.all.iter().any(|e| e.keys.contains(&code))) }
     pub fn sim_key(&mut self, action: i32, code: i32, now_ns: u64, size: (f32, f32)) -> (bool, Vec<(i32, i32, f32, f32)>) {
         let hit = self.key(action, code, 0, now_ns, size);
         let evs = std::mem::take(&mut self.out).into_iter().filter_map(|a| match a { Act::Touch(t, id, x, y) => Some((t, id, x, y)), _ => None }).collect();

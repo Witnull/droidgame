@@ -1680,4 +1680,42 @@ mod roadmap_tests {
             }
         }
     }
+
+    #[test]
+    fn keymap_mouse_buttons_property() {
+        let sz = (1000.0f32, 600.0f32);
+        let mut m = tinydroid_core::keymap::Map::default();
+        m.load_text("tap 830 0.25 0.5\ntap 831 0.75 0.5\ntap 832 0.5 0.25\ntap 833 0.1 0.9\ntap 834 0.9 0.9\nkey 831 66\n");
+        for code in 830..835 {
+            assert!(m.wants_mouse(code), "expected wants_mouse({code})");
+        }
+        assert!(!m.wants_mouse(829) && !m.wants_mouse(835));
+        m.typing = true;
+        for code in 830..835 {
+            assert!(!m.wants_mouse(code), "mouse bind must pause while typing");
+        }
+        m.set_edit(true);
+        for code in 830..835 {
+            assert!(m.wants_mouse(code), "edit mode must capture mouse buttons");
+        }
+        m.set_edit(false);
+        m.typing = false;
+
+        let expected = [(830, 250., 300.), (831, 750., 300.), (832, 500., 150.), (833, 100., 540.), (834, 900., 540.)];
+        for &(code, ex, ey) in &expected {
+            let (hit, down) = m.sim_key(0, code, 1_000_000, sz);
+            assert!(hit && down.len() == 1 && down[0].0 == 0);
+            assert!((down[0].2 - ex).abs() < 0.5 && (down[0].3 - ey).abs() < 0.5);
+            let (hit_u, up) = m.sim_key(1, code, 2_000_000, sz);
+            assert!(hit_u && up.len() == 1 && up[0].0 == 1);
+            assert!((up[0].2 - ex).abs() < 0.5 && (up[0].3 - ey).abs() < 0.5);
+        }
+
+        // Unbound mouse buttons must not be wanted in normal play mode
+        let mut empty = tinydroid_core::keymap::Map::default();
+        empty.load_text("tap 62 0.5 0.5\n");
+        for code in 830..835 {
+            assert!(!empty.wants_mouse(code));
+        }
+    }
 }

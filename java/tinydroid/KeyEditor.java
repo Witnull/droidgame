@@ -112,6 +112,17 @@ final class KeyEditor {
         row1.addView(spawnPill("+ Key", "tap"));
         row1.addView(spawnPill("+ WASD", "stick"));
         row1.addView(spawnPill("+ Swipe", "swipe"));
+        row1.addView(actionPill("LMB", BG_PILL, () -> {
+            if (sel != null) key(830);
+            else {
+                float ox = 0.5f + ((map.all.size() % 5) - 2) * 0.08f;
+                float oy = 0.52f + ((map.all.size() / 5) % 3) * 0.09f;
+                Keymap.Entry g = new Keymap.Entry("tap", new int[] { 830 }, ox, oy);
+                commitEntry(g);
+                updateHint("Key [LMB]: press keyboard or mouse button to change · Drag to move");
+                board.invalidate();
+            }
+        }));
         row1.addView(actionPill("↕", BG_PILL, () -> { FrameLayout.LayoutParams l = (FrameLayout.LayoutParams) bar.getLayoutParams(); l.gravity ^= Gravity.TOP ^ Gravity.BOTTOM; bar.setLayoutParams(l); }));
         row1.addView(actionPill(tr("Done"), BG_ACCENT, this::done));
 
@@ -194,7 +205,7 @@ final class KeyEditor {
                     }
                     commitEntry(g);
                     if ("tap".equals(kind) || "swipe".equals(kind)) {
-                        updateHint("Key [" + Keymap.name(g.keys[0]) + "]: press any key to assign (or keep default) · Drag to move");
+                        updateHint("Key [" + Keymap.name(g.keys[0]) + "]: press key or mouse button (RMB/MMB/M4/M5) · Drag to move");
                     }
                 }
                 board.invalidate();
@@ -401,7 +412,7 @@ final class KeyEditor {
             if (sel.is("stick") && selSub >= 0) hint.setText("WASD [" + STICK_DIRS[selSub] + " = " + Keymap.name(sel.keys[selSub]) + "]: press a key to change · Drag to move/scale");
             else hint.setText("Selected [" + sel.name() + "]: press a key to change · Drag to move · Blue dot to scale · × to delete");
         } else {
-            hint.setText("Click or drag +Key / +WASD / +Swipe · Select a key & press keyboard to assign · × to delete");
+            hint.setText("Click or drag +Key / +WASD / +Swipe · Press key or mouse button (or LMB pill) to assign · × to delete");
         }
     }
 

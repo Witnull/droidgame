@@ -175,6 +175,10 @@ extern "system" {
     pub fn GetWindowLongPtrW(w: H, i: i32) -> isize;
     pub fn ClientToScreen(w: H, p: *mut Point) -> i32;
     pub fn SetCursor(c: H) -> H;
+    pub fn EnableWindow(w: H, on: i32) -> i32;
+    pub fn SetFocus(w: H) -> H;
+    pub fn GetWindowTextW(w: H, b: *mut u16, max: i32) -> i32;
+    pub fn SendMessageW(w: H, m: u32, a: usize, b: isize) -> isize;
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -184,11 +188,13 @@ extern "system" {
     pub fn BitBlt(dc: H, x: i32, y: i32, w: i32, h: i32, from: H, sx: i32, sy: i32, op: u32) -> i32;
     pub fn GdiFlush() -> i32;
     pub fn CreateSolidBrush(c: u32) -> H;
+    pub fn CreatePen(style: i32, w: i32, c: u32) -> H;
     pub fn GetStockObject(i: i32) -> H;
     pub fn RoundRect(dc: H, l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> i32;
     pub fn DeleteObject(o: H) -> i32;
     pub fn SelectObject(dc: H, o: H) -> H;
     pub fn SetTextColor(dc: H, c: u32) -> u32;
+    pub fn SetBkColor(dc: H, c: u32) -> u32;
     pub fn SetBkMode(dc: H, m: i32) -> i32;
     pub fn CreateFontW(h: i32, w: i32, e: i32, o: i32, weight: i32, it: u32, un: u32, so: u32, cs: u32, op: u32, cp: u32, q: u32, pf: u32, face: *const u16) -> H;
     pub fn GetDeviceCaps(dc: H, i: i32) -> i32;

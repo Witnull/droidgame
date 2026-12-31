@@ -70,6 +70,7 @@ pub fn list() -> Value {
         tool("change_home", "Move all session data to a new folder (smart migration), or reset to portable default when path is empty", &[], json!({ "path": s("Target folder path, or empty for portable default") })),
         tool("stop_devices", "Stop devices", &["devices"], json!({ "devices": many })),
         tool("delete_devices", "Delete devices with all their data, for good", &["devices"], json!({ "devices": many })),
+        tool("rename_device", "Rename a device", &["device", "name"], json!({ "device": one, "name": s("New device name") })),
         tool("clone_device", "Copies of a device with its apps and data", &["device"], json!({ "device": one, "count": n("How many (1)"), "prefix": s("Name of the copies (that of the device)") })),
         tool("save_template", "Keep a device as a template for new ones", &["device", "template"], json!({ "device": one, "template": s("Name of the template") })),
         tool("delete_template", "Delete a template. Devices made from it stay", &["template"], json!({ "template": s("Name of the template") })),
@@ -110,6 +111,7 @@ pub fn call(h: &Home, name: &str, a: &Value) -> R<Value> {
         "change_home" => { let p = a["path"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(Path::new); let to = h.migrate(p)?; Ok(text(format!("Moved data to {}", to.display()))) }
         "stop_devices" => told(each(&many()?, |n| h.stop(n).map(|_| "is off".into()))),
         "delete_devices" => told(each(&many()?, |n| h.delete(n).map(|_| "deleted".into()))),
+        "rename_device" => { let (from, to) = (s("device")?, s("name")?); h.rename(from, to)?; Ok(text(format!("{from} -> {to}"))) }
         "clone_device" => Ok(text(h.clone(s("device")?, count, a["prefix"].as_str().filter(|p| !p.is_empty()))?.join("\n"))),
         "save_template" => h.template(s("device")?, s("template")?).map(|_| text("saved")),
         "delete_template" => h.forget_template(s("template")?).map(|_| text("deleted")),

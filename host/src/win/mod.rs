@@ -17,6 +17,7 @@ pub mod page;
 pub mod sock;
 pub mod sound;
 pub mod web;
+mod sessions;
 mod svg;
 pub mod window;
 use api::*;

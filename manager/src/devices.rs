@@ -216,6 +216,28 @@ impl Home {
     }
     pub fn forget_snapshot(&self, n: &str, name: &str) -> R<()> { let p = self.at(n)?.join("snapshots").join(fine(name)?); fs::remove_dir_all(&p).map_err(e(&p)) }
     pub fn delete(&self, n: &str) -> R<()> { let p = self.at(n)?; let _one = hold(&p); self.down(n)?; fs::remove_dir_all(&p).map_err(e(&p)) }
+    pub fn rename(&self, from: &str, to: &str) -> R<()> {
+        fine(from)?; fine(to)?;
+        if from == to { return Ok(()); }
+        let src = self.at(from)?;
+        let same_ci = from.eq_ignore_ascii_case(to);
+        if !same_ci && self.names().iter().any(|x| x.eq_ignore_ascii_case(to)) { return Err(format!("\"{to}\" exists already")); }
+        let on = self.running(from);
+        let mode = on.as_ref().and_then(|r| r["mode"].as_str().map(String::from));
+        if on.is_some() { self.down(from)?; }
+        let dst = self.dir().join("devices").join(to);
+        if same_ci {
+            let tmp = self.dir().join("devices").join(format!(".ren-{}-{}", std::process::id(), now()));
+            fs::rename(&src, &tmp).map_err(e(&src))?;
+            if let Err(x) = fs::rename(&tmp, &dst) { let _ = fs::rename(&tmp, &src); return Err(e(&dst)(x)); }
+        } else {
+            fs::rename(&src, &dst).map_err(e(&src))?;
+        }
+        let act = self.dir().join("active.txt");
+        if fs::read_to_string(&act).ok().is_some_and(|s| s.trim() == from) { let _ = fs::write(&act, format!("{to}\n")); }
+        if on.is_some() { self.up(to, mode.as_deref())?; }
+        Ok(())
+    }
 
     pub fn start(&self, n: &str) -> R<()> { self.start_mode(n, None) }
     pub fn start_mode(&self, n: &str, mode: Option<&str>) -> R<()> { let p = self.at(n)?; let _one = hold(&p); self.up(n, mode) }
@@ -430,6 +452,22 @@ mod tests {
         assert!(h.restore("d-1", "other").is_err()); assert_eq!(fs::read_to_string(&x).unwrap(), "after");
         h.restore("d-1", "s").unwrap(); assert_eq!(fs::read_to_string(&x).unwrap(), "before");
         h.delete("d-1").unwrap(); assert!(h.names().is_empty()); fs::remove_dir_all(&h.base).unwrap();
+    }
+
+    #[test]
+    fn rename_preserves_data_and_updates_active() {
+        let h = home("rename");
+        h.create(1, "alpha", None, &json!({})).unwrap();
+        fs::write(h.dir().join("devices/alpha-1/data/k"), "ok").unwrap();
+        fs::write(h.dir().join("active.txt"), "alpha-1\n").unwrap();
+        h.rename("alpha-1", "beta").unwrap();
+        assert_eq!(h.names(), vec!["beta"]);
+        assert_eq!(fs::read_to_string(h.dir().join("devices/beta/data/k")).unwrap(), "ok");
+        assert_eq!(fs::read_to_string(h.dir().join("active.txt")).unwrap().trim(), "beta");
+        h.rename("beta", "Beta").unwrap();
+        assert_eq!(h.names(), vec!["Beta"]);
+        assert!(h.rename("Beta", "../bad").is_err());
+        fs::remove_dir_all(&h.base).unwrap();
     }
     #[test]
     fn settings_and_home_migration() {

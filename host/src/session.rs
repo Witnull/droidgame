@@ -178,11 +178,7 @@ fn free_port(taken: &[u16], from: u16, step: u16) -> u16 {
     }
 }
 
-pub fn create_in(home: &Path, name: &str) -> Result<PathBuf, String> {
-    if !valid_name(name) { return Err(format!("\"{name}\" is not a valid session name")); }
-    let dev = home.join("devices").join(name);
-    if dev.join("config.json").is_file() { return Err(format!("Session \"{name}\" already exists")); }
-    fs::create_dir_all(dev.join("data")).map_err(|e| format!("create session: {e}"))?;
+fn taken_ports_in(home: &Path) -> Vec<u16> {
     let mut taken = vec![];
     for other in names_in(home) {
         if let Ok(s) = fs::read_to_string(home.join("devices").join(&other).join("config.json")) {
@@ -191,12 +187,108 @@ pub fn create_in(home: &Path, name: &str) -> Result<PathBuf, String> {
             if let Some(p) = c.adb { taken.push(p); }
         }
     }
+    taken
+}
+
+fn rewrite_cfg_ports(raw: &str, screen: u16, adb: u16, made: u64) -> String {
+    let mut lines: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && *l != "{" && *l != "}")
+        .map(|l| l.trim_end_matches(',').to_string())
+        .filter(|l| !l.starts_with("\"screen\"") && !l.starts_with("\"adb\"") && !l.starts_with("\"made\""))
+        .collect();
+    lines.push(format!("\"screen\": {screen}"));
+    lines.push(format!("\"adb\": {adb}"));
+    lines.push(format!("\"made\": {made}"));
+    format!("{{\n  {}\n}}\n", lines.join(",\n  "))
+}
+
+pub fn create_in(home: &Path, name: &str) -> Result<PathBuf, String> {
+    if !valid_name(name) { return Err(format!("\"{name}\" is not a valid session name")); }
+    let dev = home.join("devices").join(name);
+    if dev.join("config.json").is_file() { return Err(format!("Session \"{name}\" already exists")); }
+    fs::create_dir_all(dev.join("data")).map_err(|e| format!("create session: {e}"))?;
+    let mut taken = taken_ports_in(home);
     let screen = free_port(&taken, SCREEN_BASE, 1);
     taken.push(screen);
     let adb = free_port(&taken, ADB_BASE, 2);
     let cfg = format!("{{\n  \"screen\": {screen},\n  \"adb\": {adb},\n  \"network\": true,\n  \"made\": {}\n}}\n", now_secs());
     fs::write(dev.join("config.json"), cfg).map_err(|e| format!("write config: {e}"))?;
     Ok(dev.join("data"))
+}
+
+pub fn duplicate_in(home: &Path, from: &str, to: &str) -> Result<PathBuf, String> {
+    if !valid_name(from) { return Err(format!("\"{from}\" is not a valid session name")); }
+    if !valid_name(to) { return Err(format!("\"{to}\" is not a valid session name")); }
+    if from.eq_ignore_ascii_case(to) { return Err("New name must differ from source session".into()); }
+    let src = home.join("devices").join(from);
+    if !src.join("config.json").is_file() { return Err(format!("Session \"{from}\" does not exist")); }
+    if names_in(home).iter().any(|n| n.eq_ignore_ascii_case(to)) { return Err(format!("Session \"{to}\" already exists")); }
+    let dst = home.join("devices").join(to);
+    let mut taken = taken_ports_in(home);
+    let screen = free_port(&taken, SCREEN_BASE, 1);
+    taken.push(screen);
+    let adb = free_port(&taken, ADB_BASE, 2);
+    let raw = fs::read_to_string(src.join("config.json")).unwrap_or_else(|_| "{\n  \"network\": true\n}\n".into());
+    let cfg = rewrite_cfg_ports(&raw, screen, adb, now_secs());
+    let res = (|| -> Result<PathBuf, String> {
+        fs::create_dir_all(dst.join("data")).map_err(|e| format!("create target: {e}"))?;
+        if src.join("data").is_dir() { copy_dir(&src.join("data"), &dst.join("data")).map_err(|e| format!("copy data: {e}"))?; }
+        fs::write(dst.join("config.json"), cfg).map_err(|e| format!("write config: {e}"))?;
+        Ok(dst.join("data"))
+    })();
+    if res.is_err() { let _ = fs::remove_dir_all(&dst); }
+    res
+}
+
+pub fn rename_in(home: &Path, from: &str, to: &str) -> Result<(), String> {
+    if !valid_name(from) { return Err(format!("\"{from}\" is not a valid session name")); }
+    if !valid_name(to) { return Err(format!("\"{to}\" is not a valid session name")); }
+    if from == to { return Ok(()); }
+    let src = home.join("devices").join(from);
+    if !src.join("config.json").is_file() { return Err(format!("Session \"{from}\" does not exist")); }
+    let same_ci = from.eq_ignore_ascii_case(to);
+    if !same_ci && names_in(home).iter().any(|n| n.eq_ignore_ascii_case(to)) {
+        return Err(format!("Session \"{to}\" already exists"));
+    }
+    if read_run_in(home, from).is_some() { return Err(format!("Stop session \"{from}\" before renaming")); }
+    let dst = home.join("devices").join(to);
+    if same_ci {
+        let tmp = home.join("devices").join(format!(".ren-{}-{}", std::process::id(), now_secs()));
+        fs::rename(&src, &tmp).map_err(|e| format!("rename session: {e}"))?;
+        if let Err(e) = fs::rename(&tmp, &dst) {
+            let _ = fs::rename(&tmp, &src);
+            return Err(format!("rename session: {e}"));
+        }
+    } else {
+        fs::rename(&src, &dst).map_err(|e| format!("rename session: {e}"))?;
+    }
+    if fs::read_to_string(home.join("active.txt")).ok().is_some_and(|s| s.trim() == from) {
+        set_active_in(home, to);
+    }
+    Ok(())
+}
+
+pub fn delete_in(home: &Path, name: &str) -> Result<(), String> {
+    if !valid_name(name) { return Err(format!("\"{name}\" is not a valid session name")); }
+    let p = home.join("devices").join(name);
+    if !p.exists() { return Err(format!("Session \"{name}\" does not exist")); }
+    if let Some(run) = read_run_in(home, name) {
+        stop_pid(run.pid);
+        for _ in 0..40 {
+            if !pid_alive(run.pid) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if pid_alive(run.pid) { return Err(format!("Could not stop running session \"{name}\"")); }
+        clear_run_in(home, name, run.pid);
+    }
+    fs::remove_dir_all(&p).map_err(|e| format!("delete session: {e}"))?;
+    if fs::read_to_string(home.join("active.txt")).ok().is_some_and(|s| s.trim() == name) {
+        let rest = names_in(home);
+        if let Some(first) = rest.first() { set_active_in(home, first); } else { let _ = fs::remove_file(home.join("active.txt")); }
+    }
+    Ok(())
 }
 
 pub fn ensure_default_in(base: &Path, home: &Path) -> Result<String, String> {
@@ -437,5 +529,83 @@ mod tests {
         assert_eq!((c.screen, c.adb), (Some(18105), Some(5705)));
         let r = parse_run(r#"{"pid":4242,"mode":"native","screen":18105,"adb":5705}"#).unwrap();
         assert_eq!((r.pid, r.mode.as_str(), r.screen, r.adb), (4242, "native", 18105, 5705));
+    }
+
+    #[test]
+    fn duplicate_rename_delete_property() {
+        use std::collections::{BTreeMap, HashSet};
+        let root = std::env::temp_dir().join(format!("tinydroid-sess-crud-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("devices")).unwrap();
+        create_in(&root, "default").unwrap();
+        fs::write(root.join("devices/default/config.json"), "{\n  \"size\": \"1280x720\",\n  \"memory\": 2048,\n  \"screen\": 18100,\n  \"adb\": 5701,\n  \"network\": true,\n  \"made\": 1\n}\n").unwrap();
+        fs::write(root.join("devices/default/data/save.bin"), b"seed0").unwrap();
+        fs::write(root.join("devices/default/run.json"), "{\"pid\": 0}").unwrap();
+        set_active_in(&root, "default");
+
+        let mut model: BTreeMap<String, Vec<u8>> = BTreeMap::from([("default".into(), b"seed0".to_vec())]);
+        let mut rng = 0x5e55_10a1_cafe_1235u64;
+        let mut next = || -> u64 { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; rng };
+
+        for step in 0..40u64 {
+            let keys: Vec<String> = model.keys().cloned().collect();
+            let op = next() % 4;
+            match op {
+                0 => {
+                    let n = format!("s{step}");
+                    create_in(&root, &n).unwrap();
+                    let payload = format!("data-{step}").into_bytes();
+                    fs::write(root.join("devices").join(&n).join("data/save.bin"), &payload).unwrap();
+                    model.insert(n, payload);
+                }
+                1 => {
+                    let src = &keys[(next() as usize) % keys.len()];
+                    let dst = format!("dup-{step}");
+                    duplicate_in(&root, src, &dst).unwrap();
+                    assert!(!root.join("devices").join(&dst).join("run.json").exists());
+                    let c_src = load_cfg_in(&root, src);
+                    let c_dst = load_cfg_in(&root, &dst);
+                    assert_ne!(c_src.screen, c_dst.screen);
+                    assert_ne!(c_src.adb, c_dst.adb);
+                    assert_eq!(c_src.memory, c_dst.memory);
+                    assert_eq!(c_src.size, c_dst.size);
+                    assert!(duplicate_in(&root, src, &dst.to_uppercase()).is_err());
+                    let payload = model[src].clone();
+                    model.insert(dst, payload);
+                }
+                2 => {
+                    let src = keys[(next() as usize) % keys.len()].clone();
+                    let dst = if step % 5 == 0 { src.to_uppercase() } else { format!("ren-{step}") };
+                    if !src.eq_ignore_ascii_case(&dst) && model.keys().any(|k| k.eq_ignore_ascii_case(&dst)) { continue; }
+                    set_active_in(&root, &src);
+                    rename_in(&root, &src, &dst).unwrap();
+                    assert_eq!(fs::read_to_string(root.join("active.txt")).unwrap().trim(), dst);
+                    let payload = model.remove(&src).unwrap();
+                    model.insert(dst, payload);
+                }
+                _ if keys.len() > 1 => {
+                    let victim = keys[(next() as usize) % keys.len()].clone();
+                    set_active_in(&root, &victim);
+                    delete_in(&root, &victim).unwrap();
+                    model.remove(&victim);
+                    let act = fs::read_to_string(root.join("active.txt")).unwrap();
+                    assert!(model.contains_key(act.trim()));
+                }
+                _ => {}
+            }
+            let disk_names = names_in(&root);
+            assert_eq!(disk_names.len(), model.len());
+            let mut ports = HashSet::new();
+            for (k, v) in &model {
+                assert_eq!(fs::read(root.join("devices").join(k).join("data/save.bin")).unwrap(), *v);
+                let cfg = load_cfg_in(&root, k);
+                assert!(ports.insert(cfg.screen.unwrap()), "duplicate screen port");
+                assert!(ports.insert(cfg.adb.unwrap()), "duplicate adb port");
+            }
+        }
+        assert!(rename_in(&root, "missing", "x").is_err());
+        assert!(delete_in(&root, "missing").is_err());
+        assert!(duplicate_in(&root, "missing", "x").is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 }

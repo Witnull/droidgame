@@ -18,6 +18,7 @@ const HELP: &str = "manydroid: many small Androids on one computer
   manydroid set WHO key=value ...        size, dpi, locale, proxy, network, restart, graphics, fps, memory, game, force_landscape, keymap, mode, note
   manydroid home [DIR | --reset]         show or migrate the shared session data folder
   manydroid clone DEVICE [5] [--name copy]
+  manydroid rename OLD NEW
   manydroid template DEVICE NAME         keep it as a template
   manydroid templates [delete NAME]
   manydroid snapshot DEVICE [save|restore|delete NAME]
@@ -78,6 +79,7 @@ fn run() -> R<()> {
         }
         "set" => call("configure_devices", json!({ "devices": need(&a, 0, "Which device")?, "settings": settings(&a[1..])? })),
         "clone" => { let name = option(&mut a, "--name")?; call("clone_device", json!({ "device": need(&a, 0, "Which device")?, "count": a.get(1).map_or(Ok(1), |n| n.parse::<u64>().map_err(|_| format!("\"{n}\" is no number")))?, "prefix": name })) }
+        "rename" => call("rename_device", json!({ "device": need(&a, 0, "Which device")?, "name": need(&a, 1, "New name")? })),
         "template" => call("save_template", json!({ "device": need(&a, 0, "Which device")?, "template": need(&a, 1, "Its name")? })),
         "templates" => match a.first().map(|x| &x[..]) { None => { println!("{}", h.templates().join("\n")); Ok(()) } Some("delete") => call("delete_template", json!({ "template": need(&a, 1, "Its name")? })), Some(x) => Err(format!("what is {x}?")) },
         "snapshot" => { let d = need(&a, 0, "Which device")?; if a.len() < 2 { for s in h.snapshots(&d)? { println!("{}", s["name"].as_str().unwrap_or("")); } return Ok(()); } call("snapshot", json!({ "device": d, "action": a[1], "name": a.get(2) })) }

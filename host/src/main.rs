@@ -236,6 +236,9 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     let mut raw: Vec<String> = vec![];
+    let mut wait_pid = 0u32;
+    let mut ren_sess: Option<(String, String)> = None;
+    let mut del_sess: Option<String> = None;
     let mut noadb = false;
     let mut jit = std::env::var("TINYDROID_JIT").map_or(true, |v| v != "0");
     #[cfg(windows)]
@@ -288,6 +291,9 @@ fn main() {
             "--budget" => o.cfg.budget_mb = v.parse().unwrap(),
             "--ram" => { let n: u32 = v.parse().unwrap_or(512); o.cfg.ram_mb = n; o.cfg.props.push(("tinydroid.ram".into(), n.to_string())); }
             "--session" => o.session = Some(v),
+            "--wait-pid" => wait_pid = v.parse().unwrap_or(0),
+            "--rename-session" => if let Some((old, new)) = v.split_once(':') { ren_sess = Some((old.into(), new.into())); }
+            "--delete-session" => del_sess = Some(v),
             "--app" => o.apps.push(v),
             "--open" => o.open = Some(v),
             // it comes from outside: whatever stands behind it is a part of it and no option
@@ -316,6 +322,14 @@ fn main() {
     let at = |p: &str| home.join(p).to_string_lossy().into_owned();
     let mut free = o.data.is_empty();
     let session_home = session::home_dir();
+    if wait_pid != 0 {
+        for _ in 0..100 {
+            if !session::pid_alive(wait_pid) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    if let Some((old, new)) = ren_sess { let _ = session::rename_in(&session_home, &old, &new); }
+    if let Some(old) = del_sess { let _ = session::delete_in(&session_home, &old); }
     #[cfg(windows)]
     let interactive_default = pick.is_none() && probe.is_none() && check.is_none() && o.serve.is_none() && raw.is_empty() && !o.program && !has_arg("--script");
     #[cfg(not(windows))]
@@ -1153,8 +1167,8 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                         w::switch_to(&args);
                     }
                 }
-                Ask::NewSession => {
-                    let name = session::next_free_name_in(&session_home, "session");
+                Ask::NewSession(custom) => {
+                    let name = custom.filter(|n| session::valid_name(n)).unwrap_or_else(|| session::next_free_name_in(&session_home, "session"));
                     match session::create_in(&session_home, &name) {
                         Ok(_) => {
                             let cur = o.session.clone().unwrap_or_default();
@@ -1167,6 +1181,47 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                             w::switch_to(&args);
                         }
                         Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &e, 4000),
+                    }
+                }
+                Ask::DuplicateSession(from, to) => {
+                    let cur = o.session.clone().unwrap_or_default();
+                    if from == cur { m.vm.ext.files.fs.sync(); }
+                    match session::duplicate_in(&session_home, &from, &to) {
+                        Ok(_) => tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Duplicated \"{from}\" -> \"{to}\""), 4000),
+                        Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &e, 5000),
+                    }
+                }
+                Ask::RenameSession(from, to) => {
+                    let cur = o.session.clone().unwrap_or_default();
+                    if from == cur {
+                        session::clear_run_in(&session_home, &cur, std::process::id());
+                        tinydroid_core::hands::halt();
+                        leave(&mut m);
+                        let mut args = vec!["--rename-session".into(), format!("{from}:{to}"), "--session".into(), to];
+                        if !o.sys.is_empty() { args.extend(["--sys".into(), o.sys.clone()]); }
+                        w::spawn_and_exit(&args);
+                    } else {
+                        match session::rename_in(&session_home, &from, &to) {
+                            Ok(()) => tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Renamed \"{from}\" -> \"{to}\""), 4000),
+                            Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &e, 5000),
+                        }
+                    }
+                }
+                Ask::DeleteSession(target) => {
+                    let cur = o.session.clone().unwrap_or_default();
+                    if target == cur {
+                        let next = session::names_in(&session_home).into_iter().find(|n| n != &target).unwrap_or_else(|| "default".into());
+                        session::clear_run_in(&session_home, &cur, std::process::id());
+                        tinydroid_core::hands::halt();
+                        leave(&mut m);
+                        let mut args = vec!["--delete-session".into(), target, "--session".into(), next];
+                        if !o.sys.is_empty() { args.extend(["--sys".into(), o.sys.clone()]); }
+                        w::spawn_and_exit(&args);
+                    } else {
+                        match session::delete_in(&session_home, &target) {
+                            Ok(()) => tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Deleted session \"{target}\""), 4000),
+                            Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &e, 5000),
+                        }
                     }
                 }
                 Ask::OpenManager => {

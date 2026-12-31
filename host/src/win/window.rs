@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
-pub enum Ask { Install(String), Say(String), Link(String), Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Mute, Shot, Update, SwitchSession(String, bool), NewSession, OpenManager, ChangeHome, Close }
+pub enum Ask { Install(String), Say(String), Link(String), Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Mute, Shot, Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), OpenManager, ChangeHome, Close }
 enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, side: i32, client: (i32, i32), at: Rect,
@@ -495,47 +495,12 @@ unsafe fn choose() {
 }
 unsafe fn sessions_menu() {
     let t = s();
-    let m = CreatePopupMenu();
-    if m == 0 { return; }
-    let home = crate::session::home_dir();
-    let entries = crate::session::list_in(&home);
-    let sub = CreatePopupMenu();
-    for (idx, e) in entries.iter().take(200).enumerate() {
-        let active = e.name == t.session;
-        let tag = match &e.running {
-            Some(r) if !active => format!("  [{}]", r.mode),
-            _ => String::new(),
-        };
-        let lbl = format!("{}{}", e.name, tag);
-        AppendMenuW(m, if active { 8 } else { 0 }, 100 + idx, wide(&lbl).as_ptr());
-        if sub != 0 && !active {
-            AppendMenuW(sub, 0, 500 + idx, wide(&lbl).as_ptr());
-        }
-    }
-    if entries.is_empty() {
-        AppendMenuW(m, 1, 0, wide("No sessions").as_ptr());
-    }
-    AppendMenuW(m, 0x800, 0, wide("").as_ptr());
-    if sub != 0 && entries.len() > 1 {
-        AppendMenuW(m, 0x10, sub as usize, wide("Open in new window").as_ptr());
-    } else if sub != 0 {
-        DestroyMenu(sub);
-    }
-    AppendMenuW(m, 0, 20, wide("New session").as_ptr());
-    AppendMenuW(m, 0, 21, wide("Open Manydroid Manager").as_ptr());
-    AppendMenuW(m, 0, 22, wide("Change data folder...").as_ptr());
-    let r = btn_rect(3);
-    let mut p = Point { x: r.l - 4, y: r.t.max(8) };
-    ClientToScreen(t.wnd, &mut p);
-    let i = TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0);
-    DestroyMenu(m);
-    match i {
-        20 => t.asks.push(Ask::NewSession),
-        21 => t.asks.push(Ask::OpenManager),
-        22 => t.asks.push(Ask::ChangeHome),
-        100..=299 => if let Some(e) = entries.get((i - 100) as usize) { t.asks.push(Ask::SwitchSession(e.name.clone(), false)); }
-        500..=699 => if let Some(e) = entries.get((i - 500) as usize) { t.asks.push(Ask::SwitchSession(e.name.clone(), true)); }
-        _ => {}
+    let cur = t.session.clone();
+    t.modal = true;
+    let ask = super::resting(|| super::sessions::open(t.wnd, &cur, dpi()));
+    t.modal = false;
+    if let Some(ask) = ask {
+        t.asks.push(ask);
     }
 }
 pub fn session_name(name: &str) { s().session = name.into(); }
@@ -1086,6 +1051,29 @@ unsafe fn back(code: u32) -> H {
     one::give(o.process);
     AllowSetForegroundWindow(o.pid);
     o.process
+}
+pub fn spawn_and_exit(args: &[String]) -> ! {
+    let t = s();
+    super::sound::stop();
+    one::let_go();
+    let pid = std::process::id().to_string();
+    if let Ok(p) = std::env::current_exe() {
+        let _ = std::process::Command::new(p)
+            .args(args)
+            .args(["--wait-pid", &pid])
+            .env_remove("TINYDROID_DATA")
+            .env_remove("TINYDROID_LEFT")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    super::handed_over();
+    unsafe {
+        if t.wnd != 0 { DestroyWindow(t.wnd); }
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0);
 }
 pub fn switch_to(args: &[String]) -> ! {
     let t = s();

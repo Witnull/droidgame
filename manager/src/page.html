@@ -131,7 +131,7 @@ body.drop main { outline: 4px dashed var(--go); outline-offset: -12px; }
 
 <dialog id="big" aria-labelledby="bigh"><iframe id="live" title="Screen"></iframe><div id="side">
   <h2 id="bigh"></h2><p id="bigp"></p>
-  <div class="acts"><button id="bootnat">Native Window</button><button id="bootweb">Browser</button><button data-key="back" data-t="Back"></button><button data-key="home" data-t="Home"></button><button id="shot" data-t="Save picture"></button><button id="copy" data-t="Clone"></button><button id="keep" data-t="Save as template"></button></div>
+  <div class="acts"><button id="bootnat">Native Window</button><button id="bootweb">Browser</button><button data-key="back" data-t="Back"></button><button data-key="home" data-t="Home"></button><button id="shot" data-t="Save picture"></button><button id="copy" data-t="Clone"></button><button id="ren">Rename</button><button id="keep" data-t="Save as template"></button></div>
   <h3 data-t="Snapshots"></h3><ul id="snaps"></ul><div class="acts"><button id="snap" data-t="Save snapshot"></button></div>
   <h3 data-t="Log"></h3><pre id="log" tabindex="0"></pre>
   <div class="end"><button data-close class="main" data-t="Close"></button></div></div></dialog>
@@ -288,6 +288,7 @@ for (const b of document.querySelectorAll('[data-key]')) b.onclick = () => call(
 $('#shot').onclick = async () => { const n = open, r = await fetch('/api/picture?device=' + n); if (!r.ok) return news((await r.json()).error, true); const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = n + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
 const still = t('The device restarts for a moment if it is running.');
 $('#copy').onclick = () => { const n = open; question(t('Clone'), still, async v => { await call('clone_device', { device: n, count: +v }); $('#big').close(); }, { label: t('How many copies'), value: 1, number: true, yes: t('Clone') }); };
+$('#ren').onclick = () => { const n = open; question('Rename session', still, async v => { await call('rename_device', { device: n, name: v.trim() }); $('#big').close(); news(`Renamed ${n} -> ${v.trim()}`); }, { label: 'New name', value: n, yes: 'Rename' }); };
 $('#keep').onclick = () => { const n = open; question(t('Save as template'), still, async v => { await call('save_template', { device: n, template: v }); $('#big').close(); news(t('Saved')); }, { label: t('Template name'), value: n, yes: t('Save as template') }); };
 $('#snap').onclick = () => { const n = open; question(t('Save snapshot'), still, async v => { await call('snapshot', { device: n, action: 'save', name: v }); $('#big').close(); news(t('Saved')); }, { label: t('Snapshot name'), value: new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-'), yes: t('Save snapshot') }); };
 addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); document.body.classList.add('drop'); } });

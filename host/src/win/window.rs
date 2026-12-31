@@ -154,6 +154,7 @@ unsafe fn follow() {
     let Some(d) = t.later.take() else { return };
     if d == t.dev { return; }
     t.dev = d;
+    super::gl::hide();
     carry::free();
     t.whole = false;
     t.again = Rect::default();
@@ -243,6 +244,7 @@ fn layout() {
     unsafe { GetClientRect(t.wnd, &mut r); }
     t.client = (r.r, r.b);
     t.at = inside((if t.big { t.client.0 } else { side_left() }, if t.big { t.client.1 } else { bar_top() }), t.dev);
+    super::gl::sync_rect(t.at);
 }
 /// Where a device of this size is seen in so much room
 fn inside((cw, ch): (i32, i32), (w, h): (i32, i32)) -> Rect {
@@ -1891,5 +1893,32 @@ mod tests {
         assert_eq!(import_files(&d, &[txt.to_string_lossy().into_owned()], |e| errs.push(e.to_string())), Some(Ask::Say("Copied to Downloads: note (1).txt".into())));
         assert!(errs.is_empty(), "unexpected errors: {errs:?}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rotation_sidebar_never_clipped_by_viewport_property() {
+        let (bar, side) = (30, 36);
+        let pairs = [((854, 480), (480, 854)), ((1280, 720), (720, 1280)), ((1920, 1080), (1080, 1920))];
+        for &(land, port) in &pairs {
+            for &dev in &[land, port] {
+                for collapsed in [false, true] {
+                    let anim = if collapsed { 0.0 } else { 1.0 };
+                    let sw = side_w_for(side, anim, false, false);
+                    let cw = dev.0 + sw;
+                    let ch = dev.1 + bar;
+                    let at = inside((cw - sw, ch - bar), dev);
+                    assert!(at.r <= cw - sw && at.b <= ch - bar, "viewport {at:?} clips bar for dev={dev:?} collapsed={collapsed}");
+                    for i in 0..(BOTTOM + SIDE_BTNS) {
+                        let r = btn_rect_for((cw, ch), bar, side, anim, collapsed, false, false, i);
+                        if r.r <= r.l || r.b <= r.t { continue; }
+                        if i < BOTTOM {
+                            assert!(r.t >= at.b, "bottom btn {i} clipped by viewport for dev={dev:?}");
+                        } else {
+                            assert!(r.l >= at.r, "sidebar btn {i} clipped by viewport for dev={dev:?} collapsed={collapsed}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

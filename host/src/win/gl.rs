@@ -18,6 +18,18 @@ struct Front { wnd: H, dc: H, at: [i32; 4], on: bool }
 static mut FRONT: Front = Front { wnd: 0, dc: 0, at: [0; 4], on: false };
 /// Somebody else draws again.
 pub fn hide() { unsafe { let f = &mut *std::ptr::addr_of_mut!(FRONT); if f.on { ShowWindow(f.wnd, 0); f.on = false; } } }
+/// Keep the direct OpenGL child window bounded to the current viewport rect so WS_CLIPCHILDREN never clips the side/bottom bars.
+pub fn sync_rect(r: Rect) {
+    unsafe {
+        let f = &mut *std::ptr::addr_of_mut!(FRONT);
+        if f.wnd == 0 { return; }
+        let at = [r.l, r.t, (r.r - r.l).max(0), (r.b - r.t).max(0)];
+        if f.at != at {
+            SetWindowPos(f.wnd, 0, at[0], at[1], at[2], at[3], 0x14);
+            f.at = at;
+        }
+    }
+}
 fn like() -> Pfd { Pfd { size: std::mem::size_of::<Pfd>() as u16, ver: 1, flags: 0x25, kind: 0, colour: 32, rest: [0; 6], alpha: 8, more: [0; 6], depth: 24, stencil: 8, aux: 0, layer: 0, res: 0, masks: [0; 3] } }
 
 fn gdi(n: &CStr) -> Result<usize, String> { match far("gdi32.dll", n) { 0 => Err(format!("gdi32.dll has no {n:?}")), p => Ok(p) } }

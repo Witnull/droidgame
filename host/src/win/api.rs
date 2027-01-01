@@ -174,6 +174,7 @@ extern "system" {
     pub fn SetWindowLongPtrW(w: H, i: i32, v: isize) -> isize;
     pub fn GetWindowLongPtrW(w: H, i: i32) -> isize;
     pub fn ClientToScreen(w: H, p: *mut Point) -> i32;
+    pub fn GetCursorPos(p: *mut Point) -> i32;
     pub fn SetCursor(c: H) -> H;
     pub fn EnableWindow(w: H, on: i32) -> i32;
     pub fn SetFocus(w: H) -> H;

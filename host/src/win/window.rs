@@ -17,7 +17,7 @@ struct State {
     input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
     whole: bool, need: Option<Instant>, came: Option<Instant>, alone: Option<Instant>, parts: carry::Parts, again: Rect,
     when: i64, about: bool,
-    net: bool, muted: bool, vol: u8, last_vol: u8, vol_wnd: H, vol_drag: bool, vol_hover_mute: bool, vol_closed: Option<Instant>, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, session: String, fps: u32, shown: bool, old: H, font: H, leaving: bool, closing: bool, modal: bool, busy: bool,
+    net: bool, muted: bool, vol: u8, last_vol: u8, vol_wnd: H, vol_drag: bool, vol_hover_mute: bool, vol_closed: Option<Instant>, rot_wnd: H, rot_hover: i32, collapsed: bool, anim: bool, side_anim: f32, update_sha: Option<String>, session: String, fps: u32, shown: bool, old: H, font: H, leaving: bool, closing: bool, modal: bool, busy: bool,
     btn_at: [Option<Instant>; (BOTTOM + SIDE_BTNS) as usize],
     turn: Option<*mut dyn FnMut() -> u64>, helper: H, first: Option<Instant>, drawn: bool, next: H,
     place: Rect,
@@ -29,7 +29,7 @@ struct State {
 static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 30, side: 36, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
-    net: true, muted: false, vol: 100, last_vol: 100, vol_wnd: 0, vol_drag: false, vol_hover_mute: false, vol_closed: None, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, closing: false, modal: false, busy: false, btn_at: [None; (BOTTOM + SIDE_BTNS) as usize], turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
+    net: true, muted: false, vol: 100, last_vol: 100, vol_wnd: 0, vol_drag: false, vol_hover_mute: false, vol_closed: None, rot_wnd: 0, rot_hover: -1, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, closing: false, modal: false, busy: false, btn_at: [None; (BOTTOM + SIDE_BTNS) as usize], turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
     big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, phys_rot: 0, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
 };
 #[allow(static_mut_refs)]
@@ -45,6 +45,7 @@ const PRESS: u32 = 0x7a4d30;
 const SEP: u32 = 0x453226;
 const ACCENT: u32 = 0x50d860;
 const ANIM_TIMER: usize = 9;
+const ROT_CLOSE_TIMER: usize = 10;
 /// The successor shows itself: this process is not needed any more.
 const GONE: u32 = 0x8001;
 
@@ -342,19 +343,18 @@ pub fn show(all: &IRect, part: &IRect, px: &[u8], stride: usize, more: bool) {
     if t.shown && (t.whole || fits()) { carry::go(job(Some(parts)), t.when); }
 }
 const BOTTOM: i32 = 2;
-const SIDE_BTNS: i32 = 9;
+const SIDE_BTNS: i32 = 8;
 const BTN_BACK: i32 = 0;
 const BTN_HOME: i32 = 1;
 const BTN_TOGGLE: i32 = 2;
 const BTN_SESSIONS: i32 = 3;
 const BTN_KEYMAP: i32 = 4;
-const BTN_ROT_APP: i32 = 5;
-const BTN_ROT_PHYS: i32 = 6;
-const BTN_VOL: i32 = 7;
-const BTN_SHOT: i32 = 8;
-const BTN_SETTINGS: i32 = 9;
-const BTN_FULL: i32 = 10;
-const BTN_COOLDOWN_MS: [u64; (BOTTOM + SIDE_BTNS) as usize] = [120, 250, 120, 250, 250, 250, 200, 0, 500, 250, 250];
+const BTN_ROTATE: i32 = 5;
+const BTN_VOL: i32 = 6;
+const BTN_SHOT: i32 = 7;
+const BTN_SETTINGS: i32 = 8;
+const BTN_FULL: i32 = 9;
+const BTN_COOLDOWN_MS: [u64; (BOTTOM + SIDE_BTNS) as usize] = [120, 250, 120, 250, 250, 250, 0, 500, 250, 250];
 const RATES: [u32; 5] = [0, 30, 60, 90, 120];
 fn cooldown_ok(last: Option<Instant>, now: Instant, min_ms: u64) -> bool {
     min_ms == 0 || last.map_or(true, |t| now.saturating_duration_since(t) >= Duration::from_millis(min_ms))
@@ -418,7 +418,7 @@ fn btn_rect_for(client: (i32, i32), bar: i32, side: i32, anim: f32, collapsed: b
         return if si == 0 { Rect { l: sl + 1, t: 4, r: client.0, b: bt.min(bar * 2) } } else { Rect::default() };
     }
     let bh = (side.min((bt - 8).max(SIDE_BTNS) / SIDE_BTNS.max(1))).max(24);
-    let gap = if si >= 7 { 8 } else if si >= 1 { 4 } else { 0 };
+    let gap = if si >= 6 { 8 } else if si >= 1 { 4 } else { 0 };
     let top = si * bh + gap;
     Rect { l: sl + 1, t: top, r: client.0, b: (top + bh).min(bt) }
 }
@@ -438,8 +438,7 @@ fn tip_text(i: i32, t: &State) -> String {
         BTN_TOGGLE => if t.collapsed { "Show tools" } else { "Hide tools" }.into(),
         BTN_SESSIONS => if t.session.is_empty() { "Sessions".into() } else { format!("Session: {}", t.session) },
         BTN_KEYMAP => "Keymap".into(),
-        BTN_ROT_APP => format!("{} (App)", tr!("Rotate screen")),
-        BTN_ROT_PHYS => format!("Physical rotate ({}°)", t.phys_rot as i32 * 90),
+        BTN_ROTATE => if t.phys_rot != 0 { format!("Rotate · {}°", t.phys_rot as i32 * 90) } else { tr!("Rotate screen").into() },
         BTN_VOL => if t.muted || t.vol == 0 { "Volume: Muted".into() } else { format!("Volume: {}%", t.vol) },
         BTN_SHOT => "Screenshot".into(),
         BTN_SETTINGS => match &t.update_sha { Some(s) => format!("Settings · Update ({s})"), None => if t.fps == 0 { format!("Settings · {}", tr!("Dynamic FPS")) } else { format!("Settings · {} FPS", t.fps) } },
@@ -457,8 +456,7 @@ unsafe fn draw_icon(dc: H, id: i32, r: Rect, col: u32, bg: u32, t: &State) {
         BTN_TOGGLE => if t.collapsed { 11 } else { 2 },
         BTN_SESSIONS => 15,
         BTN_KEYMAP => 4,
-        BTN_ROT_APP => 5,
-        BTN_ROT_PHYS => 17,
+        BTN_ROTATE => 5,
         BTN_VOL => if t.muted || t.vol == 0 { 12 } else { 6 },
         BTN_SHOT => 7,
         BTN_SETTINGS => 9,
@@ -467,9 +465,11 @@ unsafe fn draw_icon(dc: H, id: i32, r: Rect, col: u32, bg: u32, t: &State) {
     };
     super::svg::draw(dc, idx, cx, cy, sz, col, bg);
 }
-unsafe fn phys_rotate() {
+unsafe fn set_phys_rotate(rot: u8) {
     let t = s();
-    t.phys_rot = (t.phys_rot + 1) & 3;
+    let rot = rot & 3;
+    if t.phys_rot == rot { return; }
+    t.phys_rot = rot;
     tinydroid_core::gl::host::set_rotation(t.phys_rot);
     if !t.big && IsZoomed(t.wnd) == 0 && IsIconic(t.wnd) == 0 {
         let mut r = Rect::default();
@@ -483,6 +483,7 @@ unsafe fn phys_rotate() {
         InvalidateRect(t.wnd, std::ptr::null(), 0);
     }
 }
+unsafe fn phys_rotate() { set_phys_rotate((s().phys_rot + 1) & 3); }
 unsafe fn draw_bar(dc: H) {
     let t = s();
     let (bt, sl) = (bar_top(), side_left());
@@ -515,7 +516,7 @@ unsafe fn draw_bar(dc: H) {
             SelectObject(dc, old_b);
             SelectObject(dc, old_p);
         }
-        let col = if (i == BTN_SETTINGS && t.update_sha.is_some()) || (i == BTN_ROT_PHYS && t.phys_rot != 0) { ACCENT } else if i == BTN_VOL && (t.muted || t.vol == 0) { DIM } else { LIGHT };
+        let col = if (i == BTN_SETTINGS && t.update_sha.is_some()) || (i == BTN_ROTATE && t.phys_rot != 0) { ACCENT } else if i == BTN_VOL && (t.muted || t.vol == 0) { DIM } else { LIGHT };
         draw_icon(dc, i, r, col, bg, t);
         if i == BTN_SETTINGS && t.update_sha.is_some() {
             let dot = CreateSolidBrush(ACCENT);
@@ -747,6 +748,206 @@ unsafe fn close_vol_flyout() {
         t.vol_closed = Some(Instant::now());
         DestroyWindow(w);
     }
+    close_rot_flyout();
+}
+#[derive(Clone, Copy)]
+struct RotLayout { w: i32, h: i32, sep_y: i32, rows: [Rect; 5] }
+fn rot_layout(dpi: i32) -> RotLayout {
+    let sc = |v: i32| (v * dpi + 48) / 96;
+    let pad = sc(6);
+    let row_h = sc(30);
+    let sep_gap = sc(9);
+    let w = sc(152);
+    let mut rows = [Rect::default(); 5];
+    rows[0] = Rect { l: pad, t: pad, r: w - pad, b: pad + row_h };
+    let sep_y = pad + row_h + sep_gap / 2;
+    let y0 = pad + row_h + sep_gap;
+    for k in 0..4 {
+        let t = y0 + k as i32 * row_h;
+        rows[k + 1] = Rect { l: pad, t, r: w - pad, b: t + row_h };
+    }
+    RotLayout { w, h: y0 + 4 * row_h + pad, sep_y, rows }
+}
+fn rot_hit(lay: &RotLayout, x: i32, y: i32) -> i32 {
+    for (i, r) in lay.rows.iter().enumerate() {
+        if x >= r.l && x < r.r && y >= r.t && y < r.b { return i as i32; }
+    }
+    -1
+}
+unsafe fn close_rot_flyout() {
+    let t = s();
+    if t.wnd != 0 { KillTimer(t.wnd, ROT_CLOSE_TIMER); }
+    let w = std::mem::replace(&mut t.rot_wnd, 0);
+    t.rot_hover = -1;
+    if w != 0 { DestroyWindow(w); }
+}
+unsafe fn schedule_rot_close() {
+    let t = s();
+    if t.rot_wnd != 0 && t.wnd != 0 { SetTimer(t.wnd, ROT_CLOSE_TIMER, 220, 0); }
+}
+unsafe fn cursor_in_rot_zone() -> bool {
+    let t = s();
+    let mut pt = Point { x: 0, y: 0 };
+    if GetCursorPos(&mut pt) == 0 { return false; }
+    if t.rot_wnd != 0 {
+        let mut r = Rect::default();
+        if GetWindowRect(t.rot_wnd, &mut r) != 0 && pt.x >= r.l - 2 && pt.x <= r.r + 2 && pt.y >= r.t - 2 && pt.y <= r.b + 2 { return true; }
+    }
+    if t.wnd != 0 {
+        let br = btn_rect(BTN_ROTATE);
+        if br.r > br.l && br.b > br.t {
+            let mut tl = Point { x: br.l, y: br.t };
+            ClientToScreen(t.wnd, &mut tl);
+            let (bw, bh) = (br.r - br.l, br.b - br.t);
+            if pt.x >= tl.x - 2 && pt.x <= tl.x + bw + 2 && pt.y >= tl.y - 2 && pt.y <= tl.y + bh + 2 { return true; }
+        }
+    }
+    false
+}
+unsafe fn render_rot_flyout(dc: H, lay: &RotLayout, phys_rot: u8, hover: i32, font: H) {
+    let (bg_b, sep_b, lit_b, acc_b) = (CreateSolidBrush(DARK), CreateSolidBrush(SEP), CreateSolidBrush(LIT), CreateSolidBrush(ACCENT));
+    let border_p = CreatePen(0, 1, SEP);
+    let npen = GetStockObject(8);
+    FillRect(dc, &Rect { l: 0, t: 0, r: lay.w, b: lay.h }, bg_b);
+    let old_p = SelectObject(dc, border_p);
+    let old_b = SelectObject(dc, bg_b);
+    RoundRect(dc, 0, 0, lay.w, lay.h, 10, 10);
+    SelectObject(dc, npen);
+    FillRect(dc, &Rect { l: lay.rows[0].l + 4, t: lay.sep_y, r: lay.rows[0].r - 4, b: lay.sep_y + 1 }, sep_b);
+    let labels = ["Rotate app", "0° Normal", "90° CW", "180°", "270° CCW"];
+    let old_f = if font != 0 { SelectObject(dc, font) } else { 0 };
+    SetBkMode(dc, 1);
+    for (i, r) in lay.rows.iter().enumerate() {
+        let hovered = hover == i as i32;
+        let active = i > 0 && phys_rot as usize == i - 1;
+        let row_bg = if hovered { LIT } else { DARK };
+        if hovered {
+            SelectObject(dc, lit_b);
+            RoundRect(dc, r.l, r.t, r.r, r.b, 7, 7);
+        }
+        let rh = r.b - r.t;
+        let icx = r.l + rh / 2 + 2;
+        let icy = (r.t + r.b) / 2;
+        if i == 0 {
+            let sz = (rh * 56 / 100).clamp(13, 18);
+            super::svg::draw(dc, 5, icx, icy, sz, LIGHT, row_bg);
+        } else if active {
+            let rad = (rh / 7).max(3);
+            SelectObject(dc, acc_b);
+            RoundRect(dc, icx - rad, icy - rad, icx + rad, icy + rad, rad * 2, rad * 2);
+        } else {
+            let sz = (rh * 52 / 100).clamp(12, 16);
+            super::svg::draw(dc, 17, icx, icy, sz, DIM, row_bg);
+        }
+        SetTextColor(dc, if active { ACCENT } else { LIGHT });
+        let txt = wide(labels[i]);
+        let mut tr = Rect { l: r.l + rh + 4, t: r.t, r: r.r - 6, b: r.b };
+        DrawTextW(dc, txt.as_ptr(), -1, &mut tr, 0x8024);
+    }
+    if old_f != 0 { SelectObject(dc, old_f); }
+    SelectObject(dc, old_b);
+    SelectObject(dc, old_p);
+    DeleteObject(border_p);
+    DeleteObject(bg_b);
+    DeleteObject(sep_b);
+    DeleteObject(lit_b);
+    DeleteObject(acc_b);
+}
+unsafe extern "system" fn rot_wnd_proc(w: H, m: u32, a: usize, b: isize) -> isize {
+    let t = s();
+    let at = (b as i16 as i32, (b >> 16) as i16 as i32);
+    let lay = rot_layout(dpi());
+    match m {
+        0x21 => return 3,
+        0x0f => {
+            let mut p: Paint = std::mem::zeroed();
+            let dc = BeginPaint(w, &mut p);
+            let mdc = CreateCompatibleDC(dc);
+            let mut px = 0usize;
+            let bmi = Bmi { size: 40, w: lay.w, h: -lay.h, planes: 1, bits: 32, comp: 0, image: 0, xp: 0, yp: 0, used: 0, imp: 0, mask: [0; 3] };
+            let bmp = CreateDIBSection(mdc, &bmi, 0, &mut px, 0, 0);
+            if bmp != 0 {
+                let old = SelectObject(mdc, bmp);
+                render_rot_flyout(mdc, &lay, t.phys_rot, t.rot_hover, t.font);
+                BitBlt(dc, 0, 0, lay.w, lay.h, mdc, 0, 0, 0x00cc_0020);
+                SelectObject(mdc, old);
+                DeleteObject(bmp);
+            } else {
+                render_rot_flyout(mdc, &lay, t.phys_rot, t.rot_hover, t.font);
+            }
+            DeleteDC(mdc);
+            EndPaint(w, &p);
+            return 0;
+        }
+        0x14 => return 1,
+        0x200 => {
+            if t.wnd != 0 { KillTimer(t.wnd, ROT_CLOSE_TIMER); }
+            let hr = rot_hit(&lay, at.0, at.1);
+            if hr != t.rot_hover {
+                if t.rot_hover < 0 { TrackMouseEvent(&mut Track { size: 24, flags: 2, wnd: w, time: 0 }); }
+                t.rot_hover = hr;
+                InvalidateRect(w, std::ptr::null(), 0);
+            }
+            return 0;
+        }
+        0x2a3 => {
+            if t.rot_hover >= 0 { t.rot_hover = -1; InvalidateRect(w, std::ptr::null(), 0); }
+            schedule_rot_close();
+            return 0;
+        }
+        0x201 => {
+            let hr = rot_hit(&lay, at.0, at.1);
+            if hr == 0 {
+                push_ask(&mut t.asks, Ask::Turn);
+                close_rot_flyout();
+            } else if (1..=4).contains(&hr) {
+                set_phys_rotate((hr - 1) as u8);
+                close_rot_flyout();
+            }
+            return 0;
+        }
+        0x100 if a == 0x1b => { close_rot_flyout(); return 0; }
+        0x02 => { t.rot_wnd = 0; t.rot_hover = -1; return 0; }
+        _ => {}
+    }
+    DefWindowProcW(w, m, a, b)
+}
+unsafe fn open_rot_flyout() {
+    let t = s();
+    if t.modal || t.leaving || t.closing || t.collapsed || t.side_anim <= 0.5 || t.wnd == 0 { return; }
+    if t.vol_wnd != 0 { close_vol_flyout(); }
+    if t.rot_wnd != 0 {
+        KillTimer(t.wnd, ROT_CLOSE_TIMER);
+        InvalidateRect(t.rot_wnd, std::ptr::null(), 0);
+        return;
+    }
+    static REG: std::sync::Once = std::sync::Once::new();
+    let cname = wide("TinydroidRotFlyout");
+    REG.call_once(|| {
+        let wc = WndClass { size: std::mem::size_of::<WndClass>() as u32, style: 0x0002_0000, f: rot_wnd_proc, cx: 0, wx: 0, inst: GetModuleHandleW(std::ptr::null()), icon: 0, cursor: LoadCursorW(0, 32512), back: 0, menu: 0, name: cname.as_ptr(), small: 0 };
+        RegisterClassExW(&wc);
+    });
+    let d = dpi();
+    let lay = rot_layout(d);
+    let r = btn_rect(BTN_ROTATE);
+    if r.r <= r.l || r.b <= r.t { return; }
+    let mut p = Point { x: r.l - lay.w, y: r.t - (4 * d + 48) / 96 };
+    ClientToScreen(t.wnd, &mut p);
+    let mon = MonitorFromWindow(t.wnd, 2);
+    let mut mi = [0i32; 10];
+    mi[0] = 40;
+    if mon != 0 && GetMonitorInfoW(mon, mi.as_mut_ptr()) != 0 {
+        let (wl, wt, wr, wb) = (mi[5], mi[6], mi[7], mi[8]);
+        p.x = p.x.clamp(wl + 4, (wr - lay.w - 4).max(wl + 4));
+        p.y = p.y.clamp(wt + 4, (wb - lay.h - 4).max(wt + 4));
+    }
+    let w = CreateWindowExW(0x0800_0088, cname.as_ptr(), std::ptr::null(), 0x8000_0000, p.x, p.y, lay.w, lay.h, t.wnd, 0, GetModuleHandleW(std::ptr::null()), 0);
+    if w != 0 {
+        t.rot_wnd = w;
+        t.rot_hover = -1;
+        ShowWindow(w, 8);
+        InvalidateRect(w, std::ptr::null(), 0);
+    }
 }
 unsafe extern "system" fn vol_wnd_proc(w: H, m: u32, a: usize, b: isize) -> isize {
     let t = s();
@@ -828,6 +1029,7 @@ unsafe extern "system" fn vol_wnd_proc(w: H, m: u32, a: usize, b: isize) -> isiz
 }
 unsafe fn toggle_vol_flyout() {
     let t = s();
+    close_rot_flyout();
     if t.vol_wnd != 0 { close_vol_flyout(); return; }
     if t.vol_closed.is_some_and(|c| c.elapsed() < Duration::from_millis(200)) { return; }
     static REG: std::sync::Once = std::sync::Once::new();
@@ -1014,7 +1216,12 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                 if let Some(In::Touch(2, x, y)) = t.input.last_mut() { (*x, *y) = p; } else { t.input.push(In::Touch(2, p.0, p.1)); }
             } else {
                 let i = button(at.0, at.1);
-                if i != t.hover { if t.hover < 0 { TrackMouseEvent(&mut Track { size: 24, flags: 2, wnd: w, time: 0 }); } t.hover = i; bar_changed(); }
+                if i != t.hover {
+                    if t.hover < 0 { TrackMouseEvent(&mut Track { size: 24, flags: 2, wnd: w, time: 0 }); }
+                    t.hover = i;
+                    bar_changed();
+                    if i == BTN_ROTATE { open_rot_flyout(); } else if t.rot_wnd != 0 { schedule_rot_close(); }
+                }
             }
             return 0;
         }
@@ -1035,8 +1242,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                     }
                     BTN_SESSIONS => sessions_menu(),
                     BTN_KEYMAP => push_ask(&mut t.asks, Ask::Keymap),
-                    BTN_ROT_APP => push_ask(&mut t.asks, Ask::Turn),
-                    BTN_ROT_PHYS => phys_rotate(),
+                    BTN_ROTATE => { push_ask(&mut t.asks, Ask::Turn); close_rot_flyout(); }
                     BTN_VOL => toggle_vol_flyout(),
                     BTN_SHOT => push_ask(&mut t.asks, Ask::Shot),
                     BTN_SETTINGS => choose(),
@@ -1055,8 +1261,13 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             InvalidateRect(w, std::ptr::null(), 0);
             return 0;
         }
+        0x113 if a == ROT_CLOSE_TIMER => {
+            KillTimer(w, ROT_CLOSE_TIMER);
+            if !cursor_in_rot_zone() { close_rot_flyout(); }
+            return 0;
+        }
         0x215 => { if t.down { t.down = false; t.input.push(In::Touch(3, 0., 0.)); } if t.press >= 0 { t.press = -1; bar_changed(); } return 0; }
-        0x2a3 => { if t.hover >= 0 { t.hover = -1; bar_changed(); } if t.up { bar_changed(); t.up = false; } return 0; }
+        0x2a3 => { if t.hover >= 0 { t.hover = -1; bar_changed(); } if t.rot_wnd != 0 { schedule_rot_close(); } if t.up { bar_changed(); t.up = false; } return 0; }
         // a mouse that rests is in the way of a film or a game
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
         0x08 => { release(); return 0; }
@@ -1108,8 +1319,8 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             // what is for the window and not for the device
             if a == 0x52 && ctrl && !alt {
                 if GetKeyState(0x10) < 0 {
-                    if !again && btn_ready(BTN_ROT_PHYS) { phys_rotate(); }
-                } else if !again && btn_ready(BTN_ROT_APP) {
+                    if !again && btn_ready(BTN_ROTATE) { phys_rotate(); }
+                } else if !again && btn_ready(BTN_ROTATE) {
                     push_ask(&mut t.asks, Ask::Turn);
                 }
                 t.mute = true;
@@ -2006,5 +2217,22 @@ mod tests {
         assert_eq!(map_point_rot(r90, dev, 3, 0, 0), (480., 0.));
         assert_eq!(map_point_rot(r90, dev, 3, 0, 480), (0., 0.));
         assert_eq!(map_point_rot(r90, dev, 3, 854, 480), (0., 854.));
+    }
+
+    #[test]
+    fn rot_flyout_layout_properties() {
+        for dpi in [96, 120, 144, 192] {
+            let lay = rot_layout(dpi);
+            assert!(lay.w > 0 && lay.h > 0 && lay.sep_y > lay.rows[0].b && lay.sep_y < lay.rows[1].t);
+            for (i, r) in lay.rows.iter().enumerate() {
+                assert!(r.l >= 0 && r.t >= 0 && r.r <= lay.w && r.b <= lay.h && r.r > r.l && r.b > r.t);
+                assert_eq!(rot_hit(&lay, (r.l + r.r) / 2, (r.t + r.b) / 2), i as i32);
+                for (j, o) in lay.rows.iter().enumerate() {
+                    if i != j { assert!(!(r.l < o.r && r.r > o.l && r.t < o.b && r.b > o.t)); }
+                }
+            }
+            assert_eq!(rot_hit(&lay, 0, 0), -1);
+            assert_eq!(rot_hit(&lay, lay.w / 2, lay.sep_y), -1);
+        }
     }
 }

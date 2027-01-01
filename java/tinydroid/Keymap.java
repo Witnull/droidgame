@@ -8,8 +8,8 @@ import static tinydroid.Sys.tr;
 
 final class Keymap {
     private static final File DIR = new File("/data/system/keys");
-    private static final List<String> DOES = Arrays.asList("tap", "swipe", "stick", "key");
-    private static final int[] KEYS = { 1, 1, 4, 2 }, PLACES = { 2, 4, 3, 0 };
+    private static final List<String> DOES = Arrays.asList("tap", "rapid", "swipe", "stick", "key");
+    private static final int[] KEYS = { 1, 1, 1, 4, 2 }, PLACES = { 2, 2, 4, 3, 0 };
     static final float DEFAULT_ALPHA = 0.3f, MIN_SCALE = 0.5f, MAX_SCALE = 2.5f, MIN_RADIUS = 0.06f, MAX_RADIUS = 0.38f;
     private static final int[] FALLBACK_KEYS = {
         KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_L,
@@ -21,12 +21,13 @@ final class Keymap {
     };
 
     static final class Entry {
-        final String does; final int[] keys; final float[] at; float scale = 1f;
+        String does; final int[] keys; final float[] at; float scale = 1f;
         Entry(String does, int[] keys, float... at) {
             this.does = does; this.keys = keys; this.at = at;
             for (int i = 0; i < at.length; i++) at[i] = Math.max(0, Math.min(1, at[i]));
         }
         Entry scaled(float s) { this.scale = clamp(s, MIN_SCALE, MAX_SCALE); return this; }
+        void toggleRapid() { if (is("tap")) does = "rapid"; else if (is("rapid")) does = "tap"; }
         static Entry of(String l) {
             String[] w = l.trim().split("\\s+");
             int d = DOES.indexOf(w[0]);
@@ -37,7 +38,7 @@ final class Keymap {
                 for (int i = 0; i < k.length; i++) { k[i] = Integer.parseInt(w[1 + i]); if (k[i] < 1 || k[i] > 999 || k[i] == 820) return null; }
                 for (int i = 0; i < p.length; i++) { p[i] = Float.parseFloat(w[1 + k.length + i]); if (!(p[i] >= 0 && p[i] <= 1)) return null; }
                 int extra = 1 + k.length + p.length;
-                if ((w[0].equals("tap") || w[0].equals("swipe")) && w.length > extra) {
+                if ((w[0].equals("tap") || w[0].equals("rapid") || w[0].equals("swipe")) && w.length > extra) {
                     float s = Float.parseFloat(w[extra]);
                     if (s >= MIN_SCALE && s <= MAX_SCALE) sc = s;
                 }
@@ -55,7 +56,7 @@ final class Keymap {
             StringBuilder b = new StringBuilder(does);
             for (int k : keys) b.append(' ').append(k);
             for (float p : at) b.append(String.format(Locale.ROOT, " %.4f", p));
-            if ((is("tap") || is("swipe")) && Math.abs(scale - 1f) > 0.005f) b.append(String.format(Locale.ROOT, " %.2f", scale));
+            if ((is("tap") || is("rapid") || is("swipe")) && Math.abs(scale - 1f) > 0.005f) b.append(String.format(Locale.ROOT, " %.2f", scale));
             return b.toString();
         }
     }

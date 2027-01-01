@@ -16,6 +16,8 @@ use crate::vm::Vm;
 const WAY: u64 = 150_000_000;
 const STICK_WAY: u64 = 48_000_000;
 const STICK_TURN: u64 = 24_000_000;
+const RAPID_HOLD: u64 = 40_000_000;
+const RAPID_GAP: u64 = 45_000_000;
 const PACE: u64 = 8_000_000;
 /// Host-only sources: standard gamepad buttons, then left stick up, down, left and right. 820 cancels the pad.
 pub const PAD: std::ops::Range<i32> = 800..820;
@@ -30,7 +32,7 @@ const EDIT: (i32, i32) = (139, 0x1001);
 const WITH: [i32; 4] = [113, 114, 59, 60];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Does { Tap, Swipe, Stick, Key(i32) }
+enum Does { Tap, Rapid, Swipe, Stick, Key(i32) }
 struct Entry { does: Does, keys: [i32; 4], at: [f32; 4], down: u8, since: Option<u64>, dur: u64, from: [f32; 2], cur: [f32; 2] }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act { /* down, up or move, which finger, where on the screen */ Touch(i32, i32, f32, f32), /* down or up, and which one */ Key(i32, i32), /* for the layer in which the map is made */ Pressed(i32), Edit }
@@ -42,7 +44,7 @@ fn entry(l: &str) -> Option<Entry> {
     let w: Vec<&str> = l.split_ascii_whitespace().collect();
     let key = |i: usize| w.get(i).and_then(|k| k.parse().ok()).filter(|k| (1..1000).contains(k));
     let part = |i: usize| w.get(i).and_then(|p| p.parse().ok()).filter(|p| (0. ..=1.).contains(p));
-    let (does, n, m) = match *w.first()? { "tap" => (Does::Tap, 1, 2), "swipe" => (Does::Swipe, 1, 4), "stick" => (Does::Stick, 4, 3), "key" => (Does::Key(key(2).filter(|k| !(PAD.start..=PAD.end).contains(k) && !MOUSE.contains(k))?), 1, 0), _ => return None };
+    let (does, n, m) = match *w.first()? { "tap" => (Does::Tap, 1, 2), "rapid" => (Does::Rapid, 1, 2), "swipe" => (Does::Swipe, 1, 4), "stick" => (Does::Stick, 4, 3), "key" => (Does::Key(key(2).filter(|k| !(PAD.start..=PAD.end).contains(k) && !MOUSE.contains(k))?), 1, 0), _ => return None };
     let (mut keys, mut at) = ([0; 4], [0.; 4]);
     for i in 0..n { keys[i] = key(1 + i).filter(|k| !OUT.contains(k) && *k != PAD.end)?; }
     for i in 0..m { at[i] = part(1 + n + i)?; }
@@ -114,6 +116,14 @@ impl Map {
         let p = e.first(s);
         match e.does {
             Does::Tap => out.push(Act::Touch(action, who, p.0, p.1)),
+            Does::Rapid => if action == 0 {
+                (e.since, e.dur, self.went) = (Some(now), RAPID_HOLD, now);
+                out.push(Act::Touch(0, who, p.0, p.1));
+            } else {
+                let touching = e.dur == RAPID_HOLD;
+                (e.since, e.dur) = (None, 0);
+                if touching { out.push(Act::Touch(1, who, p.0, p.1)); }
+            },
             Does::Key(c) => out.push(Act::Key(action, c)),
             Does::Swipe => if action == 0 {
                 if e.since.is_some() { let q = e.swipe(now, s); out.push(Act::Touch(1, who, q.0, q.1)); }
@@ -149,7 +159,7 @@ impl Map {
     fn lift(&mut self, now: u64, s: (f32, f32)) {
         for (i, e) in self.all.iter_mut().enumerate() {
             let p = match e.does { Does::Swipe => e.swipe(now, s), Does::Stick => e.stick_at(now, s), _ => e.first(s) };
-            let there = if e.does == Does::Swipe { e.since.is_some() } else { e.down != 0 };
+            let there = match e.does { Does::Swipe => e.since.is_some(), Does::Rapid => e.down != 0 && e.dur == RAPID_HOLD, _ => e.down != 0 };
             (e.down, e.since, e.dur, e.cur) = (0, None, 0, [0., 0.]);
             if there { self.out.push(if let Does::Key(c) = e.does { Act::Key(1, c) } else { Act::Touch(1, i as i32 + 1, p.0, p.1) }); }
         }
@@ -166,6 +176,17 @@ impl Map {
                 e.set_cur(p, s);
                 self.out.push(Act::Touch(2, who, p.0, p.1));
                 if now >= since.saturating_add(e.dur) { e.since = None; e.dur = 0; }
+            } else if e.does == Does::Rapid {
+                if now >= since.saturating_add(e.dur) {
+                    let p = e.first(s);
+                    if e.dur == RAPID_HOLD {
+                        self.out.push(Act::Touch(1, who, p.0, p.1));
+                        (e.since, e.dur) = (Some(now), RAPID_GAP);
+                    } else {
+                        self.out.push(Act::Touch(0, who, p.0, p.1));
+                        (e.since, e.dur) = (Some(now), RAPID_HOLD);
+                    }
+                }
             } else {
                 let p = e.swipe(now, s);
                 self.out.push(Act::Touch(2, who, p.0, p.1));
@@ -433,5 +454,27 @@ mod tests {
         assert_eq!(key(&mut m, 0, 800, 81), (true, vec![]));
         assert!(!key(&mut m, 0, 29, 82).0);
         assert_eq!(key(&mut map("off\ntap 800 0 0"), 0, 800, 83), (true, vec![]));
+    }
+    #[test]
+    fn rapid_tap_repeats_and_releases_cleanly() {
+        let mut m = map("rapid 62 0.5 0.5");
+        assert_eq!(key(&mut m, 0, 62, 0), (true, vec![Touch(0, 1, 100., 200.)]));
+        // Before RAPID_HOLD (40ms): still held, no release yet
+        m.go(20_000_000, S);
+        assert!(std::mem::take(&mut m.out).is_empty());
+        // At 40ms: lifts finger
+        m.go(40_000_000, S);
+        assert_eq!(std::mem::take(&mut m.out), vec![Touch(1, 1, 100., 200.)]);
+        // Releasing during UP gap emits no extra Touch(1)
+        assert_eq!(key(&mut m, 1, 62, 50), (true, vec![]));
+        assert_eq!(m.go(200_000_000, S), u64::MAX);
+        // Second hold: down -> up -> down -> release during down
+        assert_eq!(key(&mut m, 0, 62, 100), (true, vec![Touch(0, 1, 100., 200.)]));
+        m.go(140_000_000, S);
+        assert_eq!(std::mem::take(&mut m.out), vec![Touch(1, 1, 100., 200.)]);
+        m.go(190_000_000, S);
+        assert_eq!(std::mem::take(&mut m.out), vec![Touch(0, 1, 100., 200.)]);
+        assert_eq!(key(&mut m, 1, 62, 200), (true, vec![Touch(1, 1, 100., 200.)]));
+        assert_eq!(m.go(300_000_000, S), u64::MAX);
     }
 }

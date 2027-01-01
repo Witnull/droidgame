@@ -21,7 +21,7 @@ const DANGER_H: u32 = 0x4d44d4;
 const ERR_TXT: u32 = 0x6b6bff;
 
 const VISIBLE_ROWS: usize = 5;
-const BTN_COUNT: usize = 8;
+const BTN_COUNT: usize = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
@@ -67,7 +67,6 @@ pub fn layout(cw: i32, ch: i32, dpi: i32) -> Layout {
     let b2_t = b1_t + bh + s(6);
     let b3_t = b2_t + bh + s(10);
     let b3_h = (ch - pad - b3_t).clamp(s(24), s(28));
-    let bw2 = (w - gap) / 2;
     let btns = [
         Rect { l: pad, t: b1_t, r: pad + bw3, b: b1_t + bh },
         Rect { l: pad + bw3 + gap, t: b1_t, r: pad + bw3 * 2 + gap, b: b1_t + bh },
@@ -75,8 +74,9 @@ pub fn layout(cw: i32, ch: i32, dpi: i32) -> Layout {
         Rect { l: pad, t: b2_t, r: pad + bw3, b: b2_t + bh },
         Rect { l: pad + bw3 + gap, t: b2_t, r: pad + bw3 * 2 + gap, b: b2_t + bh },
         Rect { l: pad + (bw3 + gap) * 2, t: b2_t, r: pad + w, b: b2_t + bh },
-        Rect { l: pad, t: b3_t, r: pad + bw2, b: b3_t + b3_h },
-        Rect { l: pad + bw2 + gap, t: b3_t, r: pad + w, b: b3_t + b3_h },
+        Rect { l: pad, t: b3_t, r: pad + bw3, b: b3_t + b3_h },
+        Rect { l: pad + bw3 + gap, t: b3_t, r: pad + bw3 * 2 + gap, b: b3_t + b3_h },
+        Rect { l: pad + (bw3 + gap) * 2, t: b3_t, r: pad + w, b: b3_t + b3_h },
     ];
     Layout { header, list, rows, label, edit_frame, edit_inner, status, btns }
 }
@@ -239,8 +239,14 @@ unsafe fn trigger_btn(d: &mut Dlg, b: usize) {
                 d.done = true;
             }
         }
-        6 => { d.result = Some(Ask::OpenManager); d.done = true; }
-        7 => { d.result = Some(Ask::ChangeHome); d.done = true; }
+        6 => {
+            if let Some(name) = sel {
+                d.result = Some(Ask::SessionShortcut(name));
+                d.done = true;
+            }
+        }
+        7 => { d.result = Some(Ask::OpenManager); d.done = true; }
+        8 => { d.result = Some(Ask::ChangeHome); d.done = true; }
         _ => {}
     }
     if d.done { DestroyWindow(d.wnd); }
@@ -337,7 +343,7 @@ unsafe fn paint(d: &Dlg, dc: H) {
     let sw = wide(hint);
     DrawTextW(dc, sw.as_ptr(), sw.len() as i32 - 1, &mut sr, 0x8024);
 
-    let names = ["Switch", "New Window", "+ New", "Duplicate", "Rename", "Delete", "Manydroid Manager", "Data Folder..."];
+    let names = ["Switch", "New Window", "+ New", "Duplicate", "Rename", "Delete", "Shortcut", "Manager", "Data Folder..."];
     for (i, label) in names.iter().enumerate() {
         let r = d.lay.btns[i];
         let hov = d.hover_btn == Some(i);
@@ -345,7 +351,7 @@ unsafe fn paint(d: &Dlg, dc: H) {
             0 => (if hov { PRIMARY_H } else { PRIMARY }, None),
             2 => (if hov { GREEN_H } else { GREEN_BTN }, None),
             5 => (if hov { DANGER_H } else { DANGER }, None),
-            6 | 7 => (if hov { CARD_HOVER } else { BG }, Some(BORDER)),
+            6..=8 => (if hov { CARD_HOVER } else { BG }, Some(BORDER)),
             _ => (if hov { CARD_SEL } else { CARD }, Some(BORDER)),
         };
         draw_rounded(dc, r, sc(7, d.dpi), fill, stroke);
@@ -563,6 +569,55 @@ pub fn open(owner: H, cur: &str, dpi: i32) -> Option<Ask> {
     }
 }
 
+fn desktop_dir() -> Result<std::path::PathBuf, String> {
+    let f = far("shell32.dll", c"SHGetFolderPathW");
+    if f != 0 {
+        let f: unsafe extern "system" fn(H, i32, H, u32, *mut u16) -> i32 = unsafe { std::mem::transmute(f) };
+        let mut buf = [0u16; 32768];
+        if unsafe { f(0, 0x0010, 0, 0, buf.as_mut_ptr()) } == 0 {
+            let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
+            if n > 0 { return Ok(std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n]))); }
+        }
+    }
+    std::env::var("USERPROFILE").map(|p| std::path::PathBuf::from(p).join("Desktop")).map_err(|_| "Desktop folder not found".into())
+}
+
+fn ps_quote(s: &str) -> String { s.replace('\'', "''") }
+
+fn format_args(args: &[String]) -> String {
+    args.iter().map(|a| if a.contains([' ', '\t', '"']) { format!("\"{}\"", a.replace('"', "\\\"")) } else { a.clone() }).collect::<Vec<_>>().join(" ")
+}
+
+pub fn create_desktop_shortcut_in(desktop: &std::path::Path, exe: &std::path::Path, session: &str, args: &[String]) -> Result<String, String> {
+    let safe_name: String = session.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ') { c } else { '_' }).collect();
+    let lnk = desktop.join(format!("Tinydroid ({safe_name}).lnk"));
+    let target = exe.to_string_lossy();
+    let workdir = exe.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let arg_str = format_args(args);
+    let script = format!(
+        "$ws = New-Object -ComObject WScript.Shell; $s = $ws.CreateShortcut('{}'); $s.TargetPath = '{}'; $s.Arguments = '{}'; $s.WorkingDirectory = '{}'; $s.Description = 'Tinydroid session {}'; $s.Save()",
+        ps_quote(&lnk.to_string_lossy()),
+        ps_quote(&target),
+        ps_quote(&arg_str),
+        ps_quote(&workdir),
+        ps_quote(session),
+    );
+    use std::os::windows::process::CommandExt;
+    let st = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+        .creation_flags(0x0800_0000)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !st.success() || !lnk.is_file() { return Err("failed to write .lnk shortcut".into()); }
+    Ok(lnk.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| lnk.to_string_lossy().into_owned()))
+}
+
+pub fn create_desktop_shortcut(session: &str, args: &[String]) -> Result<String, String> {
+    let desktop = desktop_dir()?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    create_desktop_shortcut_in(&desktop, &exe, session, args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -704,9 +759,12 @@ mod tests {
             assert!(d.result.is_none() && d.status_err);
             d.done = false; d.result = None;
             trigger_btn(&mut d, 6);
-            assert_eq!(d.result, Some(Ask::OpenManager));
+            assert_eq!(d.result, Some(Ask::SessionShortcut("dislyte-acc".into())));
             d.done = false; d.result = None;
             trigger_btn(&mut d, 7);
+            assert_eq!(d.result, Some(Ask::OpenManager));
+            d.done = false; d.result = None;
+            trigger_btn(&mut d, 8);
             assert_eq!(d.result, Some(Ask::ChangeHome));
             DestroyWindow(edit);
             DeleteObject(d.font);
@@ -715,5 +773,18 @@ mod tests {
             DeleteObject(d.edit_brush);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn desktop_shortcut_creates_valid_lnk() {
+        let base = std::env::temp_dir().join(format!("td-lnk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let name = create_desktop_shortcut_in(&base, &exe, "my-game", &["--session".into(), "my-game".into()]).unwrap();
+        assert_eq!(name, "Tinydroid (my-game).lnk");
+        let meta = std::fs::metadata(base.join(&name)).unwrap();
+        assert!(meta.len() > 64, "shortcut file unexpectedly small: {}", meta.len());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

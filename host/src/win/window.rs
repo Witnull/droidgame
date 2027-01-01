@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
-pub enum Ask { Install(String), Say(String), Link(String), Home, Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Volume(u8, bool), Shot, Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), OpenManager, ChangeHome, Close }
+pub enum Ask { Install(String), Say(String), Link(String), Home, Net, Fps(u32), Turn, Meter, Full(bool), Game(&'static str), Keymap, Volume(u8, bool), Shot, ShotDir, BgPrefs(bool, bool), BgState(bool), Update, SwitchSession(String, bool), NewSession(Option<String>), DuplicateSession(String, String), RenameSession(String, String), DeleteSession(String), SessionShortcut(String), OpenManager, ChangeHome, Close }
 enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), /* down or up, keymap mouse code (831..835) */ MouseBtn(bool, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, side: i32, client: (i32, i32), at: Rect,
@@ -22,7 +22,7 @@ struct State {
     turn: Option<*mut dyn FnMut() -> u64>, helper: H, first: Option<Instant>, drawn: bool, next: H,
     place: Rect,
     big: bool, wish: bool, up: bool, back: Rect,
-    later: Option<(i32, i32)>, phys_rot: u8, zoom: f32, wide: bool, askew: bool,
+    later: Option<(i32, i32)>, phys_rot: u8, topmost: bool, bg_mute: bool, bg_throttle: bool, bg_away: bool, zoom: f32, wide: bool, askew: bool,
     held: Vec<(usize, i32)>, half: bool, caret: [i32; 4], typing: bool, mute: bool,
     game: bool, how: u8, mouse: (i32, i32), moved: Option<Instant>, gone: bool,
 }
@@ -30,7 +30,7 @@ static mut S: State = State {
     wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 30, side: 36, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
     net: true, muted: false, vol: 100, last_vol: 100, vol_wnd: 0, vol_drag: false, vol_hover_mute: false, vol_closed: None, rot_wnd: 0, rot_hover: -1, collapsed: false, anim: true, side_anim: 1.0, update_sha: None, session: String::new(), fps: 0, shown: false, old: 0, font: 0, leaving: false, closing: false, modal: false, busy: false, btn_at: [None; (BOTTOM + SIDE_BTNS) as usize], turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
-    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, phys_rot: 0, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
+    big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, phys_rot: 0, topmost: false, bg_mute: false, bg_throttle: false, bg_away: false, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
 };
 #[allow(static_mut_refs)]
 fn s() -> &'static mut State { unsafe { &mut S } }
@@ -376,6 +376,10 @@ fn push_ask(asks: &mut Vec<Ask>, ask: Ask) {
         Ask::Meter => asks.retain(|a| !matches!(a, Ask::Meter)),
         Ask::Keymap => asks.retain(|a| !matches!(a, Ask::Keymap)),
         Ask::Shot => asks.retain(|a| !matches!(a, Ask::Shot)),
+        Ask::ShotDir => asks.retain(|a| !matches!(a, Ask::ShotDir)),
+        Ask::BgPrefs(_, _) => asks.retain(|a| !matches!(a, Ask::BgPrefs(_, _))),
+        Ask::BgState(_) => asks.retain(|a| !matches!(a, Ask::BgState(_))),
+        Ask::SessionShortcut(_) => asks.retain(|a| !matches!(a, Ask::SessionShortcut(_))),
         Ask::Update => asks.retain(|a| !matches!(a, Ask::Update)),
         Ask::Full(_) => asks.retain(|a| !matches!(a, Ask::Full(_))),
         Ask::Fps(_) => asks.retain(|a| !matches!(a, Ask::Fps(_))),
@@ -574,6 +578,11 @@ unsafe fn choose() {
     for (i, x) in [tr!("Game mode: automatic"), tr!("Game mode: on"), tr!("Game mode: off")].iter().enumerate() { more(if t.how == i as u8 { 8 } else { 0 }, 20 + i, x); }
     more(0x800, 0, "");
     more(if t.anim { 8 } else { 0 }, 15, "UI animations");
+    more(0, 23, "Screenshot folder...");
+    more(if t.topmost { 8 } else { 0 }, 24, "Always on top\tCtrl+Shift+T");
+    more(if t.bg_mute { 8 } else { 0 }, 25, "Mute in background");
+    more(if t.bg_throttle { 8 } else { 0 }, 26, "Throttle FPS in background");
+    more(0x800, 0, "");
     let phys_lbl = format!("Physical rotate ({}°)\tCtrl+Shift+R", t.phys_rot as i32 * 90);
     for (id, x, key) in [(10, tr!("Rotate screen"), "Ctrl+R"), (11, tr!("Show FPS"), "F10"), (12, if t.big { tr!("Exit full screen") } else { tr!("Full screen") }, "F11")] { let lbl = format!("{x}\t{key}"); more(0, id, &lbl); }
     more(if t.phys_rot != 0 { 8 } else { 0 }, 19, &phys_lbl);
@@ -584,7 +593,23 @@ unsafe fn choose() {
     let i = super::resting(|| TrackPopupMenu(m, 0x10a, p.x, p.y, 0, t.wnd, 0));
     t.modal = false;
     DestroyMenu(m);
-    match i { 1..=5 => push_ask(&mut t.asks, Ask::Fps(RATES[i as usize - 1])), 10 => push_ask(&mut t.asks, Ask::Turn), 11 => push_ask(&mut t.asks, Ask::Meter), 12 => toggle(), 15 => { t.anim = !t.anim; t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(t.wnd, std::ptr::null(), 0); } 16 => push_ask(&mut t.asks, Ask::Update), 17 => pick(None), 18 => push_ask(&mut t.asks, Ask::Net), 19 => phys_rotate(), 20..=22 => push_ask(&mut t.asks, Ask::Game(["auto", "on", "off"][i as usize - 20])), _ => {} }
+    match i {
+        1..=5 => push_ask(&mut t.asks, Ask::Fps(RATES[i as usize - 1])),
+        10 => push_ask(&mut t.asks, Ask::Turn),
+        11 => push_ask(&mut t.asks, Ask::Meter),
+        12 => toggle(),
+        15 => { t.anim = !t.anim; t.side_anim = if t.collapsed { 0.0 } else { 1.0 }; layout(); InvalidateRect(t.wnd, std::ptr::null(), 0); }
+        16 => push_ask(&mut t.asks, Ask::Update),
+        17 => pick(None),
+        18 => push_ask(&mut t.asks, Ask::Net),
+        19 => phys_rotate(),
+        20..=22 => push_ask(&mut t.asks, Ask::Game(["auto", "on", "off"][i as usize - 20])),
+        23 => push_ask(&mut t.asks, Ask::ShotDir),
+        24 => set_topmost(!t.topmost),
+        25 => { t.bg_mute = !t.bg_mute; super::sound::set_volume(effective_vol(t.vol, t.muted, t.bg_mute, t.bg_away)); push_ask(&mut t.asks, Ask::BgPrefs(t.bg_mute, t.bg_throttle)); }
+        26 => { t.bg_throttle = !t.bg_throttle; push_ask(&mut t.asks, Ask::BgPrefs(t.bg_mute, t.bg_throttle)); }
+        _ => {}
+    }
 }
 unsafe fn sessions_menu() {
     let t = s();
@@ -634,6 +659,65 @@ pub fn pick_folder(title: &str) -> Option<String> {
         ok.then(|| String::from_utf16_lossy(&out[..out.iter().position(|c| *c == 0).unwrap_or(0)]))
     })
 }
+pub fn effective_vol(vol: u8, muted: bool, bg_mute: bool, bg_away: bool) -> u8 {
+    if muted || (bg_mute && bg_away) { 0 } else { vol.min(100) }
+}
+pub fn set_bg_prefs(bg_mute: bool, bg_throttle: bool) {
+    let t = s();
+    t.bg_mute = bg_mute;
+    t.bg_throttle = bg_throttle;
+    super::sound::set_volume(effective_vol(t.vol, t.muted, t.bg_mute, t.bg_away));
+}
+fn set_bg_away(away: bool) {
+    let t = s();
+    if t.bg_away == away { return; }
+    t.bg_away = away;
+    super::sound::set_volume(effective_vol(t.vol, t.muted, t.bg_mute, t.bg_away));
+    push_ask(&mut t.asks, Ask::BgState(away));
+}
+unsafe fn set_topmost(on: bool) {
+    let t = s();
+    t.topmost = on;
+    if t.wnd != 0 { SetWindowPos(t.wnd, if on { -1 } else { -2 }, 0, 0, 0, 0, 0x0013); }
+}
+pub fn rgba_to_dib(w: usize, h: usize, px: &[u32]) -> Vec<u8> {
+    let img_bytes = w * h * 4;
+    let mut out = Vec::with_capacity(40 + img_bytes);
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(h as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(img_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+    for y in (0..h).rev() {
+        let row = &px[y * w..(y + 1) * w];
+        for &p in row {
+            let bgra = (p & 0xff00_ff00) | ((p & 0xff) << 16) | ((p >> 16) & 0xff);
+            out.extend_from_slice(&bgra.to_le_bytes());
+        }
+    }
+    out
+}
+pub fn copy_image_clipboard(w: usize, h: usize, px: &[u32]) -> bool {
+    if w == 0 || h == 0 || px.len() < w * h { return false; }
+    let dib = rgba_to_dib(w, h, &px[..w * h]);
+    unsafe {
+        let hmem = GlobalAlloc(0x0002, dib.len());
+        if hmem == 0 { return false; }
+        let dst = GlobalLock(hmem) as *mut u8;
+        if dst.is_null() { GlobalFree(hmem); return false; }
+        std::ptr::copy_nonoverlapping(dib.as_ptr(), dst, dib.len());
+        GlobalUnlock(hmem);
+        if OpenClipboard(0) == 0 { GlobalFree(hmem); return false; }
+        EmptyClipboard();
+        let ok = SetClipboardData(8, hmem) != 0;
+        CloseClipboard();
+        if !ok { GlobalFree(hmem); }
+        ok
+    }
+}
 pub fn update_ready(sha: Option<String>) { let t = s(); t.update_sha = sha; if t.shown { bar_changed(); } }
 pub fn set_volume(vol: u8, muted: bool) {
     let t = s();
@@ -641,7 +725,7 @@ pub fn set_volume(vol: u8, muted: bool) {
     t.vol = v;
     t.muted = muted;
     if v > 0 { t.last_vol = v; }
-    super::sound::set_volume(if muted { 0 } else { v });
+    super::sound::set_volume(effective_vol(v, muted, t.bg_mute, t.bg_away));
     if t.shown { bar_changed(); }
     if t.vol_wnd != 0 { unsafe { InvalidateRect(t.vol_wnd, std::ptr::null(), 0); } }
 }
@@ -684,7 +768,7 @@ fn apply_volume(vol: u8, muted: bool, last: u8) {
     t.vol = v;
     t.muted = muted;
     if last > 0 { t.last_vol = last.min(100); }
-    super::sound::set_volume(if muted { 0 } else { v });
+    super::sound::set_volume(effective_vol(v, muted, t.bg_mute, t.bg_away));
     t.asks.retain(|a| !matches!(a, Ask::Volume(_, _)));
     t.asks.push(Ask::Volume(v, muted));
     if t.shown { bar_changed(); }
@@ -1187,10 +1271,16 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         0x03 => { close_vol_flyout(); return 0; }
         0x05 => {
             close_vol_flyout();
+            if a == 1 { set_bg_away(true); }
             // the size it had before it was maximized may be that of a device that stood
             if a == 0 && t.wide && !t.big { t.askew = true; }
             if a != 1 { t.wide = a == 2; }
             if a != 1 && t.wnd != 0 { if t.font != 0 { DeleteObject(t.font); t.font = 0; } layout(); InvalidateRect(w, std::ptr::null(), 0); }
+            return 0;
+        }
+        0x06 => {
+            let inactive = (a & 0xffff) == 0;
+            if !t.modal && t.vol_wnd == 0 { set_bg_away(inactive || IsIconic(w) != 0); }
             return 0;
         }
         0x201 | 0x203 => {
@@ -1327,6 +1417,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
                 return 0;
             }
             if a == 0x53 && ctrl && !alt && GetKeyState(0x10) < 0 { if !again && btn_ready(BTN_SESSIONS) { sessions_menu(); } t.mute = true; return 0; }
+            if a == 0x54 && ctrl && !alt && GetKeyState(0x10) < 0 { if !again { set_topmost(!t.topmost); } t.mute = true; return 0; }
             if a == 0x7a || a == 13 && alt { if !again && btn_ready(BTN_FULL) { toggle(); } return 0; }
             if a == 0x79 { if !again { push_ask(&mut t.asks, Ask::Meter); } return 0; }
             // (Ctrl+Shift+F9 is for the keys of a game and never a text: core/src/keymap.rs)
@@ -2234,5 +2325,25 @@ mod tests {
             assert_eq!(rot_hit(&lay, 0, 0), -1);
             assert_eq!(rot_hit(&lay, lay.w / 2, lay.sep_y), -1);
         }
+    }
+
+    #[test]
+    fn clipboard_dib_and_bg_mute_properties() {
+        // 2x2 RGBA: top-left red (R=0x11,G=0x22,B=0x33,A=0xff), bottom-right blue
+        let px = [0xff33_2211u32, 0xff00_0000, 0xff00_0000, 0xffaa_bbcc];
+        let dib = rgba_to_dib(2, 2, &px);
+        assert_eq!(dib.len(), 40 + 16);
+        assert_eq!(u32::from_le_bytes(dib[0..4].try_into().unwrap()), 40);
+        assert_eq!(i32::from_le_bytes(dib[4..8].try_into().unwrap()), 2);
+        assert_eq!(i32::from_le_bytes(dib[8..12].try_into().unwrap()), 2);
+        // Bottom-up: row 0 in DIB is bottom row of input -> pixel (1,1) at offset 40 + 4 is BGRA [0xaa, 0xbb, 0xcc, 0xff]
+        assert_eq!(&dib[44..48], &[0xaa, 0xbb, 0xcc, 0xff]);
+        // Top row of input -> row 1 in DIB -> pixel (0,0) at offset 40 + 8 is BGRA [0x33, 0x22, 0x11, 0xff]
+        assert_eq!(&dib[48..52], &[0x33, 0x22, 0x11, 0xff]);
+        // Background mute effective volume
+        assert_eq!(effective_vol(80, false, false, true), 80);
+        assert_eq!(effective_vol(80, false, true, false), 80);
+        assert_eq!(effective_vol(80, false, true, true), 0);
+        assert_eq!(effective_vol(80, true, false, false), 0);
     }
 }

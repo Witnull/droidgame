@@ -66,6 +66,7 @@ final class KeyEditor {
     private final FrameLayout all = new FrameLayout(c);
     private final LinearLayout bar = new LinearLayout(c), row1 = new LinearLayout(c), row2 = new LinearLayout(c);
     private final TextView hint = new TextView(c), alphaLabel = new TextView(c);
+    private TextView rapidPill;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Keymap.Entry sel, ghost;
     private int selSub = -1, mode = MODE_NONE, pendingKey;
@@ -123,6 +124,22 @@ final class KeyEditor {
                 board.invalidate();
             }
         }));
+        rapidPill = (TextView) actionPill("Rapid", BG_PILL, () -> {
+            if (sel != null && (sel.is("tap") || sel.is("rapid"))) {
+                sel.toggleRapid();
+                save();
+                updateHint(null);
+                board.invalidate();
+            } else {
+                float ox = 0.5f + ((map.all.size() % 5) - 2) * 0.08f;
+                float oy = 0.52f + ((map.all.size() / 5) % 3) * 0.09f;
+                Keymap.Entry g = new Keymap.Entry("rapid", new int[] { map.nextUnusedKey() }, ox, oy);
+                commitEntry(g);
+                updateHint("Rapid [" + Keymap.name(g.keys[0]) + "]: hold key to repeat-tap · Press key to change");
+                board.invalidate();
+            }
+        });
+        row1.addView(rapidPill);
         row1.addView(actionPill("↕", BG_PILL, () -> { FrameLayout.LayoutParams l = (FrameLayout.LayoutParams) bar.getLayoutParams(); l.gravity ^= Gravity.TOP ^ Gravity.BOTTOM; bar.setLayoutParams(l); }));
         row1.addView(actionPill(tr("Done"), BG_ACCENT, this::done));
 
@@ -407,12 +424,17 @@ final class KeyEditor {
     }
 
     private void updateHint(String custom) {
+        if (rapidPill != null) {
+            boolean on = sel != null && sel.is("rapid");
+            ((GradientDrawable) rapidPill.getBackground()).setColor(on ? 0xffd97706 : BG_PILL);
+        }
         if (custom != null) { hint.setText(custom); return; }
         if (sel != null) {
             if (sel.is("stick") && selSub >= 0) hint.setText("WASD [" + STICK_DIRS[selSub] + " = " + Keymap.name(sel.keys[selSub]) + "]: press a key to change · Drag to move/scale");
-            else hint.setText("Selected [" + sel.name() + "]: press a key to change · Drag to move · Blue dot to scale · × to delete");
+            else if (sel.is("rapid")) hint.setText("Rapid [" + sel.name() + "]: hold to repeat-tap · Click Rapid to turn off · × to delete");
+            else hint.setText("Selected [" + sel.name() + "]: press a key to change · Click Rapid for repeat-tap · × to delete");
         } else {
-            hint.setText("Click or drag +Key / +WASD / +Swipe · Press key or mouse button (or LMB pill) to assign · × to delete");
+            hint.setText("Click or drag +Key / +WASD / +Swipe · Press key or mouse button (or LMB/Rapid) · × to delete");
         }
     }
 
@@ -453,7 +475,7 @@ final class KeyEditor {
         if (e.is("key") && !editing) return;
         float cx = b.centerX(), cy = b.centerY(), r = b.width() / 2f;
         int fill = selected ? BG_SEL : BG_CTRL;
-        int stroke = selected ? BG_HANDLE : Color.WHITE;
+        int stroke = selected ? BG_HANDLE : e.is("rapid") ? 0xfff59e0b : Color.WHITE;
         if (e.is("key")) {
             drawShape(g, p, fill, stroke, 2f * d, () -> g.drawRoundRect(b, 17f * d, 17f * d, p));
             drawWord(g, p, cx, cy, e.name(), b.width() - 22f * d, 14f * d);
@@ -485,6 +507,12 @@ final class KeyEditor {
         }
         drawShape(g, p, fill, stroke, 2f * d, () -> g.drawCircle(cx, cy, r, p));
         drawWord(g, p, cx, cy, Keymap.name(e.keys[0]), r * 1.5f, r * 0.72f);
+        if (e.is("rapid")) {
+            float br = 7.5f * d;
+            float rx = cx - r * 0.72f, ry = cy - r * 0.72f;
+            drawShape(g, p, 0xffd97706, Color.WHITE, 1.2f * d, () -> g.drawCircle(rx, ry, br, p));
+            drawWord(g, p, rx, ry, "R", br * 1.4f, br * 1.2f);
+        }
         if (editing) {
             drawDeleteBadge(g, p, cx + r * 0.72f, cy - r * 0.72f, d);
             drawResizeBadge(g, p, cx + r * 0.72f, cy + r * 0.72f, d);

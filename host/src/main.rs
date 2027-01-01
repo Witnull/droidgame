@@ -1064,6 +1064,19 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         Some((v, m))
     }).unwrap_or((100, false));
     w::set_volume(init_vol, init_muted);
+    let shot_dir_file = format!("{}\\shot_dir", o.data);
+    let mut shot_dir: Option<String> = disk::text(&shot_dir_file).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let bg_prefs_file = format!("{}\\bg_prefs", o.data);
+    let (mut bg_mute, mut bg_throttle) = disk::text(&bg_prefs_file).ok().and_then(|s| {
+        let mut p = s.split_whitespace();
+        let mu = p.next().is_some_and(|x| x == "1");
+        let th = p.next().is_some_and(|x| x == "1");
+        Some((mu, th))
+    }).unwrap_or((false, false));
+    w::set_bg_prefs(bg_mute, bg_throttle);
+    let mut user_fps: u32 = 0;
+    let mut bg_away = false;
+    let eff_fps = |u: u32, th: bool, away: bool| if th && away { 15 } else { u };
     let upd_found: std::sync::Arc<std::sync::Mutex<Option<(String, String)>>> = Default::default();
     let upd_msg: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
     let upd_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1138,7 +1151,11 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); }
                 Event::Other(s) if s.starts_with("mute ") => os::MUTE.store(s.ends_with('1') as u32, std::sync::atomic::Ordering::Relaxed),
                 Event::Other(s) if s == "pick" => w::pick(None),
-                Event::Other(s) if s.starts_with("fps ") => w::fps(s[4..].parse().unwrap_or(0)),
+                Event::Other(s) if s.starts_with("fps ") => {
+                    let n = s[4..].parse().unwrap_or(0);
+                    if !(bg_throttle && bg_away && n == 15) { user_fps = n; }
+                    w::fps(user_fps);
+                }
                 Event::Other(s) if s.starts_with("full ") => w::full(s.ends_with('1')),
                 Event::Other(s) if s.starts_with("typing ") => w::typing(s.ends_with('1')),
                 Event::Other(s) if s.starts_with("caret ") => { let v: Vec<i32> = s.split(' ').filter_map(|n| n.parse().ok()).collect(); if let [l, t, r, b] = v[..] { w::caret(l, t, r, b); } }
@@ -1164,7 +1181,35 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                     }
                 }
                 Ask::Say(t) => { tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 5000); }
-                Ask::Fps(n) => m.fps(n),
+                Ask::Fps(n) => { user_fps = n; m.fps(eff_fps(user_fps, bg_throttle, bg_away)); }
+                Ask::BgPrefs(mu, th) => {
+                    bg_mute = mu;
+                    bg_throttle = th;
+                    let _ = std::fs::write(&bg_prefs_file, format!("{} {}", mu as u8, th as u8));
+                    m.fps(eff_fps(user_fps, bg_throttle, bg_away));
+                }
+                Ask::BgState(away) => {
+                    bg_away = away;
+                    if bg_throttle { m.fps(eff_fps(user_fps, bg_throttle, bg_away)); }
+                }
+                Ask::ShotDir => {
+                    if let Some(dir) = w::pick_folder("Choose screenshot save folder") {
+                        let d = dir.trim().to_string();
+                        if !d.is_empty() {
+                            let _ = std::fs::write(&shot_dir_file, &d);
+                            shot_dir = Some(d.clone());
+                            tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Screenshot folder: {d}"), 3500);
+                        }
+                    }
+                }
+                Ask::SessionShortcut(target) => {
+                    let mut args = vec!["--session".into(), target.clone()];
+                    if !o.sys.is_empty() { args.extend(["--sys".into(), o.sys.clone()]); }
+                    match os::sessions::create_desktop_shortcut(&target, &args) {
+                        Ok(path) => tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Shortcut created: {path}"), 3500),
+                        Err(e) => tinydroid_core::fw::sysui::toast(&mut m.vm, &format!("Shortcut failed: {e}"), 4000),
+                    }
+                }
                 Ask::Turn => m.turn(""),
                 Ask::Meter => m.tell("Ltinydroid/Prefs;", "meter(Ljava/lang/String;)V", ""),
                 Ask::Full(on) => {
@@ -1191,14 +1236,20 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                         }
                         if let Some(px) = px {
                             let (sw, sh) = (m.size().0 as usize, m.size().1 as usize);
-                            let dir = format!("{}\\storage\\emulated\\0\\Pictures", o.data);
+                            let dir = shot_dir.clone().unwrap_or_else(|| format!("{}\\storage\\emulated\\0\\Pictures", o.data));
                             let (busy, msg_out) = (shot_busy.clone(), shot_msg.clone());
                             std::thread::spawn(move || {
+                                let copied = w::copy_image_clipboard(sw, sh, &px);
                                 let _ = std::fs::create_dir_all(&dir);
                                 let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis());
                                 let path = format!("{dir}\\Tinydroid-{ts}.png");
                                 let png = tinydroid_core::gfx::image::encode_png(sw, sh, false, &|x, y| px[y * sw + x]);
-                                let msg = if std::fs::write(&path, png).is_ok() { format!("Saved screenshot: Tinydroid-{ts}.png") } else { "Screenshot failed".into() };
+                                let msg = match (std::fs::write(&path, png).is_ok(), copied) {
+                                    (true, true) => format!("Saved & copied: Tinydroid-{ts}.png"),
+                                    (true, false) => format!("Saved screenshot: Tinydroid-{ts}.png"),
+                                    (false, true) => "Copied screenshot to clipboard (save failed)".into(),
+                                    (false, false) => "Screenshot failed".into(),
+                                };
                                 *msg_out.lock().unwrap() = Some(msg);
                                 busy.store(false, std::sync::atomic::Ordering::Release);
                                 w::wake();
